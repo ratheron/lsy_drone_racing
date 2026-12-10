@@ -52,7 +52,7 @@ class AttitudeController(Controller):
         pygame.init()
         pygame.joystick.init()
 
-        self._joystick = pygame.joystick.Joystick(0)
+        self._joystick = pygame.joystick.Joystick(info.get("rank", 0))
         self._joystick.init()
         self._roll = 0
         self._pitch = 0
@@ -105,7 +105,8 @@ class AttitudeController(Controller):
 
         self._roll = 0.9 * (self._roll + stick_r_x * max_angle_rate)
         self._pitch = 0.9 * (self._pitch + -stick_r_y * max_angle_rate)
-        self._yaw = self._yaw + -stick_l_x * max_angle_rate
+        # Wrap the yaw into the action space limits [-pi, pi)
+        self._yaw = (self._yaw - stick_l_x * max_angle_rate + np.pi) % (2 * np.pi) - np.pi
         euler = [self._roll, self._pitch, self._yaw]
         euler[:2] = np.clip(euler[:2], -max_angle, max_angle)
 
