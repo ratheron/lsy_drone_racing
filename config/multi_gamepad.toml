@@ -1,0 +1,135 @@
+# Split-screen race with gamepads. Run with `scripts/split_screen.py`.
+# Each connected gamepad adds a player, up to the four player slots below. Player n flies drone n
+# with the n-th connected gamepad and uses the n-th controller, env kwargs and start position.
+[[controller]]
+file = "attitude_input_multi.py"
+[[controller]]
+file = "attitude_input_multi.py"
+[[controller]]
+file = "attitude_input_multi.py"
+[[controller]]
+file = "attitude_input_multi.py"
+
+
+[sim]
+# Dynamics options:
+# "first_principles": first_principles (physics based) model
+# "so_rpy": Simplified identified model.
+# "so_rpy_rotor": Simplified identified model with rotor dynamics.
+# "so_rpy_rotor_drag": Simplified identified model with rotor dynamics and drag.
+dynamics = "first_principles"
+drone = "cf21B_500"       # Model of the drone, i.e., cf2x_L250, cf2x_P250, cf2x_T500, cf21B_500. For this course, we use cf21B_500
+freq = 500                      # Simulation frequency, in Hz
+attitude_freq = 500             # Controller frequency, in Hz. This frequency is used to simulate the onboard controller, NOT for the environment's step function
+render = true                   # Enable/disable Crazyflow's GUI. Only used by `multi_sim.py`, `split_screen.py` always renders
+camera = -1                     # camera id or name, i.e., drone cam ids start at 0, cam names are "fpv_cam:0" or "track_cam:0", where the number is the drone id
+drone_collisions = false        # Drones fly through each other instead of crashing
+[[sim.cam_config]]              # only used if camera == -1, i.e., world view is activated
+distance = 12.0
+azimuth = 180.0
+elevation = -45.0
+lookat = [0.0, 0.0, 0.0]
+
+
+[env]
+id = "MultiDroneRacing-v0"
+seed = -1               # -1 for random seeds or a non-zero integer for reproducibility
+max_episode_steps = 15000  # Race time limit in env steps, i.e., 5 minutes at 50 Hz. Only used by `split_screen.py`
+[[env.kwargs]]
+freq = 50               # Frequency of the environment's step function, in Hz
+sensor_range = 0.7      # Range at which the exact location of gates and obstacles become visible to the drone. Objects that are not in the drone's sensor range report their nominal position.
+control_mode = "attitude"  # Control mode of the environment. Can be either "state" or "attitude"
+[[env.kwargs]]
+freq = 50
+sensor_range = 0.7
+control_mode = "attitude"
+[[env.kwargs]]
+freq = 50
+sensor_range = 0.7
+control_mode = "attitude"
+[[env.kwargs]]
+freq = 50
+sensor_range = 0.7
+control_mode = "attitude"
+
+[env.track]
+randomize = false
+# Scales all gate dimensions. Scaled gates are 1.44m wide (outer dimensions of the frame) with a 0.8m wide opening.
+gate_scale = 2.0
+
+# Order in which the gates have to be passed. Entries are signed gate numbers, not gate IDs:
+# `1` means gate ID 0 in forward direction, `-1` means the same gate in reverse direction.
+# Three laps of a figure 8. Gates 2 and 3 are stacked into a reverse split-S at the right tip: in
+# through the lower gate, turn around above it and back out through the upper gate in reverse.
+gate_order = [
+    1, 2, -3, 4, 5, 6, 7, 8,
+    1, 2, -3, 4, 5, 6, 7, 8,
+    1, 2, -3, 4, 5, 6, 7, 8,
+]
+
+# Height is measured from the ground to the center of the gate.
+# Right lobe of the 8, entered from the low diagonal through the center
+[[env.track.gates]]
+pos = [2.6, -1.3, 1.0]
+rpy = [0.0, 0.0, 0.0]
+# Reverse split-S at the right tip. The upper gate sits on the lower gate's stand
+[[env.track.gates]]
+pos = [5.5, 0.0, 1.0]
+rpy = [0.0, 0.0, 0.0]
+[[env.track.gates]]
+pos = [5.5, 0.0, 2.46]
+rpy = [0.0, 0.0, 0.0]
+[[env.track.gates]]
+pos = [2.6, 1.3, 2.2]
+rpy = [0.0, 0.0, 3.14]
+# Left lobe, entered from the high diagonal through the center
+[[env.track.gates]]
+pos = [-2.6, -1.3, 1.8]
+rpy = [0.0, 0.0, -2.93]
+[[env.track.gates]]
+pos = [-5.0, -1.2, 1.4]
+rpy = [0.0, 0.0, 2.34]
+[[env.track.gates]]
+pos = [-5.0, 1.2, 1.0]
+rpy = [0.0, 0.0, 0.81]
+[[env.track.gates]]
+pos = [-2.6, 1.3, 1.0]
+rpy = [0.0, 0.0, -0.21]
+
+# Obstacle height: 1.52m + reflective marker on top. Height is measured from the ground to the top of the obstacle.
+# Obstacles are cylinders with a diameter of 0.03m.
+[[env.track.obstacles]]
+pos = [-4.0, 0.0, 1.55]
+[[env.track.obstacles]]
+pos = [3.6, 0.0, 1.55]
+[[env.track.obstacles]]
+pos = [0.0, 2.5, 1.55]
+[[env.track.obstacles]]
+pos = [0.0, -2.5, 1.55]
+
+# Starting grid on the low diagonal before the center, facing the first gate.
+[[env.track.drones]]
+pos = [-1.0, 0.2, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0, 0, 0]
+ang_vel = [0, 0, 0]
+[[env.track.drones]]
+pos = [-1.0, 0.8, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0, 0, 0]
+ang_vel = [0, 0, 0]
+[[env.track.drones]]
+pos = [-1.7, 0.55, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0, 0, 0]
+ang_vel = [0, 0, 0]
+[[env.track.drones]]
+pos = [-1.7, 1.15, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0, 0, 0]
+ang_vel = [0, 0, 0]
+
+# Drones leaving these bounds in simulation are disabled. Defaults to [-3, -3, 0] and [3, 3, 2.5].
+[env.track.sim_limits]
+pos_limit_low = [-8.0, -5.0, 0.0]
+pos_limit_high = [8.0, 5.0, 4.5]
