@@ -15,6 +15,7 @@ from crazyflow.dynamics import load_params as load_dynamics_params
 from scipy.spatial.transform import Rotation as R
 
 from lsy_drone_racing.control import Controller
+from lsy_drone_racing.control.gamepad import Gamepad
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -49,14 +50,12 @@ class AttitudeController(Controller):
         self.g = 9.81
         self._tick = 0
 
-        pygame.init()
-        pygame.joystick.init()
-
-        self._joystick = pygame.joystick.Joystick(info.get("rank", 0))
-        self._joystick.init()
+        self._gamepad = Gamepad(info.get("rank", 0))
+        self._joystick = self._gamepad.joystick
         self._roll = 0
         self._pitch = 0
         self._yaw = 0
+        self._sync = False  # Take over the drone's attitude at the next control step
 
         print("Controller:", self._joystick.get_name())
 
@@ -75,6 +74,10 @@ class AttitudeController(Controller):
         Returns:
             The collective thrust and orientation [t_des, r_des, p_des, y_des] as a numpy array.
         """
+        if self._sync:  # The drone was moved, e.g., respawned, so we start from its attitude
+            self._roll, self._pitch = 0, 0
+            self._yaw = R.from_quat(obs["quat"]).as_euler("xyz")[2]
+            self._sync = False
         # Compute target thrust
         target_thrust = np.zeros(3)
         target_thrust[2] += self.drone_mass * self.g
@@ -93,12 +96,12 @@ class AttitudeController(Controller):
                 print("Button", i, "pressed")
 
         deadzone = 0.1
-        stick_l_x = self._apply_deadzone(self._joystick.get_axis(0), deadzone)
-        # stick_l_y = self._apply_deadzone(self._joystick.get_axis(1), deadzone)
-        lt = self._apply_deadzone(self._joystick.get_axis(2), deadzone)
-        stick_r_x = self._apply_deadzone(self._joystick.get_axis(3), deadzone)
-        stick_r_y = self._apply_deadzone(self._joystick.get_axis(4), deadzone)
-        rt = self._apply_deadzone(self._joystick.get_axis(5), deadzone)
+        stick_l_x = self._apply_deadzone(self._gamepad.read("leftx"), deadzone)
+        stick_l_y = self._apply_deadzone(self._gamepad.read("lefty"), deadzone)
+        lt = self._apply_deadzone(self._gamepad.read("lefttrigger"), deadzone)
+        stick_r_x = self._apply_deadzone(self._gamepad.read("rightx"), deadzone)
+        stick_r_y = self._apply_deadzone(self._gamepad.read("righty"), deadzone)
+        rt = self._apply_deadzone(self._gamepad.read("righttrigger"), deadzone)
 
         max_angle = np.pi / 4
         max_angle_rate = np.pi / self.freq
@@ -110,8 +113,10 @@ class AttitudeController(Controller):
         euler = [self._roll, self._pitch, self._yaw]
         euler[:2] = np.clip(euler[:2], -max_angle, max_angle)
 
-        thrust_desired += self.total_thrust_max / 8 * (rt + 1) / 2
-        thrust_desired -= self.total_thrust_max / 8 * (lt + 1) / 2
+        # Climb with the right trigger or the left stick up, descend with the left trigger or the
+        # left stick down. Together they change the thrust by at most as much as one trigger
+        lift = np.clip((rt + 1) / 2 - (lt + 1) / 2 - stick_l_y, -1.0, 1.0)
+        thrust_desired += self.total_thrust_max / 8 * lift
 
         return np.concat([euler, [thrust_desired]], dtype=np.float32)
 
@@ -131,6 +136,10 @@ class AttitudeController(Controller):
         """
         self._tick += 1
         return self._finished
+
+    def reset(self):
+        """Take over the drone's attitude at the next control step, e.g., after it was moved."""
+        self._sync = True
 
     def episode_callback(self):
         """Reset the integral error."""

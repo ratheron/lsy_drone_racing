@@ -705,6 +705,9 @@ class RaceCoreEnv:
             # Convert from scipy order to MuJoCo order
             gate.quat = R.from_euler("xyz", track.gates[i]["rpy"]).as_quat(scalar_first=True)
             gate.mocap = True  # Make mocap to modify the position of static bodies during sim
+            if track.gates[i].get("floating", False):  # Floating gates hover without a stand
+                self.sim.spec.delete(self.sim.spec.geom(f"gate_stand:{i}"))
+                continue
             # A gate stacked onto a lower gate is mounted on that gate's stand
             if track.randomize:  # Level 3 tracks should not have stands removed
                 continue
