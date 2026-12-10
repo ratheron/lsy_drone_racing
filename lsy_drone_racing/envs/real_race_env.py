@@ -9,6 +9,7 @@ to the real drones.
 from __future__ import annotations
 
 import logging
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -80,6 +81,7 @@ class RealRaceCoreEnv:
         dynamics: Dynamics,
         sensor_range: float = 0.5,
         control_mode: Literal["state", "attitude"] = "state",
+        connection: Literal["radio", "udp"] = "radio",
     ):
         """Create a deployable version of the drone racing environment.
 
@@ -93,6 +95,7 @@ class RealRaceCoreEnv:
             sensor_range: Sensor range. Determines at which distance the exact position of the
                 gates and obstacles is reveiled.
             control_mode: Control mode of the drone.
+            connection: Send commands to the drone via radio or via UDP.
         """
         assert rclpy.ok(), "ROS2 is not running. Please start ROS2 before creating a deploy env."
         # Static env data
@@ -119,12 +122,16 @@ class RealRaceCoreEnv:
         control_params = load_control_params("mellinger", drone_config["drone"])["core"]
         self.drone_parameters.update(pwm_min=control_params["pwm_min"])
         self.drone_parameters.update(pwm_max=control_params["pwm_max"])
-        self.drone = Crazyflie.from_radio(
-            radio_id=self.rank,
-            radio_channel=drone_config["channel"],
-            drone_id=drone_config["id"],
-            drone_name=self.drone_name,
-        )
+        assert connection in ["radio", "udp"], f"Invalid connection {connection}"
+        if connection == "udp":
+            self.drone = Crazyflie(f"udp://127.0.0.1:{19850 + rank}", self.drone_name)
+        else:
+            self.drone = Crazyflie.from_radio(
+                radio_id=self.rank,
+                radio_channel=drone_config["channel"],
+                drone_id=drone_config["id"],
+                drone_name=self.drone_name,
+            )
         self._ros_connector = ROSConnector(estimator_names=self.drone_names, timeout=10.0)
         # Dynamic data
         self.data = EnvData.create(
@@ -342,15 +349,19 @@ class RealRaceCoreEnv:
 
         If the drone has finished the track, it will try to return to the start position.
         Irrespective of succeeding or not, the drone will be stopped immediately afterwards or in
-        case of errors, and close the connections to the ROSConnector.
+        case of errors, and close the connections to the ROSConnector. If the environment is
+        closed while a KeyboardInterrupt is propagating (e.g. Ctrl-C during deployment), the drone
+        is emergency-stopped immediately instead of returning to the start position.
         """
         try:
-            if self.data.taken_off:
+            if self.data.taken_off and not isinstance(sys.exception(), KeyboardInterrupt):
                 obs = self.obs()
                 self.drone.return_to_start(
                     self.drones.pos[self.rank],
                     {k: v[self.rank] for k, v in obs.items()},
                     check_ok=rclpy.ok,
+                    # 0.15m above the frame of the highest gate
+                    return_height=self.gates.pos[:, 2].max() + 0.36 + 0.15,
                 )
         finally:
             try:
@@ -394,6 +405,7 @@ class RealDroneRaceEnv(RealRaceCoreEnv, Env):
         dynamics: Dynamics,
         sensor_range: float = 0.5,
         control_mode: Literal["state", "attitude"] = "state",
+        connection: Literal["radio", "udp"] = "radio",
     ):
         """Initialize the multi-drone environment.
 
@@ -420,6 +432,7 @@ class RealDroneRaceEnv(RealRaceCoreEnv, Env):
             sensor_range: Sensor range. Determines at which distance the exact position of the
                 gates and obstacles is reveiled.
             control_mode: Control mode of the drone.
+            connection: Send commands to the drone via radio or via UDP.
         """
         super().__init__(
             drones=drones,
@@ -430,6 +443,7 @@ class RealDroneRaceEnv(RealRaceCoreEnv, Env):
             dynamics=dynamics,
             sensor_range=sensor_range,
             control_mode=control_mode,
+            connection=connection,
         )
 
     def reset(self, *, seed: int | None = None, options: dict | None = None) -> tuple[dict, dict]:
@@ -502,6 +516,7 @@ class RealMultiDroneRaceEnv(RealRaceCoreEnv, Env):
         dynamics: Dynamics,
         sensor_range: float = 0.5,
         control_mode: Literal["state", "attitude"] = "state",
+        connection: Literal["radio", "udp"] = "radio",
     ):
         """Initialize the multi-drone environment.
 
@@ -515,6 +530,7 @@ class RealMultiDroneRaceEnv(RealRaceCoreEnv, Env):
             sensor_range: Sensor range. Determines at which distance the exact position of the
                 gates and obstacles is reveiled.
             control_mode: Control mode of the drone.
+            connection: Send commands to the drone via radio or via UDP.
         """
         super().__init__(
             drones=drones,
@@ -525,6 +541,7 @@ class RealMultiDroneRaceEnv(RealRaceCoreEnv, Env):
             dynamics=dynamics,
             sensor_range=sensor_range,
             control_mode=control_mode,
+            connection=connection,
         )
 
     def reset(self, *, seed: int | None = None, options: dict | None = None) -> tuple[dict, dict]:
