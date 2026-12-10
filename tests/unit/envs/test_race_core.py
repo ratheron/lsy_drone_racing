@@ -520,3 +520,103 @@ def test_stacked_gate_has_no_stand(pos: list[float], yaw: float, has_stand: bool
     ]
     assert stands == [True, has_stand]
     env.close()
+
+
+@pytest.mark.unit
+def test_gate_scale_scales_gate_geometry():
+    """``gate_scale`` scales the size and offset of every gate geometry."""
+    config = load_config(CONFIG_PATH / "level0.toml")
+    env = make_env(track=config.env.track)
+    model = env.unwrapped.sim.mj_model
+    size, pos = model.geom("col_top:0").size.copy(), model.geom("col_top:0").pos.copy()
+    env.close()
+    config.env.track.gate_scale = 2.0
+    env = make_env(track=config.env.track)
+    model = env.unwrapped.sim.mj_model
+    assert np.allclose(model.geom("col_top:0").size, 2 * size)
+    assert np.allclose(model.geom("col_top:0").pos, 2 * pos)
+    env.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("gate_scale", "passed"), [(1.0, False), (2.0, True)])
+def test_gate_scale_scales_gate_pass(gate_scale: float, passed: bool):
+    """A crossing 0.35m off the gate center only counts as a pass for scaled gates."""
+    config = load_config(CONFIG_PATH / "level0.toml")
+    config.env.track.gate_scale = gate_scale
+    env = make_env(track=config.env.track)
+    env.reset()
+    data = env.unwrapped.data
+    gate_pos = np.asarray(data.gates_pos[0, 0])
+    gate_rot = R.from_quat(np.asarray(data.gates_quat[0, 0]))
+    behind = gate_pos + gate_rot.apply([-0.05, 0.35, 0.0])
+    front = gate_pos + gate_rot.apply([0.05, 0.35, 0.0])
+    new_last = data.last_drone_pos.at[0, 0, :].set(jp.asarray(behind))
+    new_pos = data.sim_data.states.pos.at[0, 0, :].set(jp.asarray(front))
+    new_sim_data = data.sim_data.replace(states=data.sim_data.states.replace(pos=new_pos))
+    data = data.replace(last_drone_pos=new_last, sim_data=new_sim_data)
+    new_data = _update_target_gates(data)
+    assert int(np.asarray(new_data.n_gates_passed[0, 0])) == int(passed)
+    env.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("sim_limits", "disabled"), [(None, True), ([4.0, 4.0, 3.5], False)])
+def test_sim_limits_disable_drones(sim_limits: list[float] | None, disabled: bool):
+    """Drones at z=3m are only disabled if the sim limits do not include that height."""
+    config = load_config(CONFIG_PATH / "level0.toml")
+    if sim_limits is not None:
+        config.env.track.sim_limits = {
+            "pos_limit_low": [-x for x in sim_limits[:2]] + [0.0],
+            "pos_limit_high": sim_limits,
+        }
+    env = make_env(track=config.env.track)
+    env.reset()
+    data = env.unwrapped.data
+    pos = data.sim_data.states.pos.at[..., 2].set(3.0)
+    data = data.replace(
+        sim_data=data.sim_data.replace(states=data.sim_data.states.replace(pos=pos))
+    )
+    contact_check_fn = env.unwrapped.build_contact_check_fn()
+    data = _update_disabled_drones(data, contact_check_fn(data))
+    assert bool(jp.all(data.disabled_drones)) == disabled
+    env.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("drone_collisions", [True, False])
+def test_drone_collisions_disable_drones(drone_collisions: bool):
+    """Overlapping drones are only disabled if drone collisions are enabled."""
+    config = load_config(CONFIG_PATH / "multi_level0.toml")
+    config.sim.drone_collisions = drone_collisions
+    env = gymnasium.make(
+        "MultiDroneRacing-v0",
+        freq=config.env.kwargs[0]["freq"],
+        sim_config=config.sim,
+        track=config.env.track,
+        sensor_range=config.env.kwargs[0]["sensor_range"],
+        control_mode="state",
+        seed=config.env.seed,
+    )
+    env.reset()
+    data = env.unwrapped.data
+    pos = data.sim_data.states.pos.at[...].set(jp.array([0.0, 0.0, 1.0]))  # Away from the track
+    data = data.replace(
+        sim_data=data.sim_data.replace(states=data.sim_data.states.replace(pos=pos))
+    )
+    contact_check_fn = env.unwrapped.build_contact_check_fn()
+    data = _update_disabled_drones(data, contact_check_fn(data))
+    assert bool(jp.all(data.disabled_drones)) == drone_collisions
+    assert bool(jp.any(data.disabled_drones)) == drone_collisions
+    env.close()
+
+
+@pytest.mark.unit
+def test_attitude_action_does_not_clip_yaw():
+    """Attitude commands with a yaw beyond 90 degrees reach the drone's attitude controller."""
+    env = make_env(control_mode="attitude", disturbances=None)
+    env.reset()
+    action = jp.array([[[0.0, 0.0, 2.5, 0.3]]])
+    data = env.unwrapped.build_apply_action_fn()(action, env.unwrapped.data)
+    assert np.isclose(float(data.sim_data.controls.attitude.staged_cmd[0, 0, 2]), 2.5)
+    env.close()

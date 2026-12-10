@@ -91,6 +91,7 @@ class EnvData:
         obstacle_mj_ids: MuJoCo IDs for the obstacles
         max_episode_steps: Maximum number of steps per episode
         sensor_range: Range at which drones can detect gates and obstacles
+        gate_size: Width and height of the gate opening that counts as a gate pass
         gate_sequence: 0-based gate IDs describing the configured gate order
         gate_sequence_direction: Signed passing directions for each gate-order entry. ``1``
             indicates the positive passing direction, ``-1`` the reverse direction.
@@ -124,6 +125,7 @@ class EnvData:
     pos_limit_high: Array
     max_episode_steps: Array
     sensor_range: Array
+    gate_size: Array
 
     @staticmethod
     def create(
@@ -132,6 +134,7 @@ class EnvData:
         contact_masks: Array,
         max_episode_steps: int,
         sensor_range: float,
+        gate_size: tuple[float, float],
         pos_limit_low: Array,
         pos_limit_high: Array,
         nominal_gates_pos: Array,
@@ -177,6 +180,7 @@ class EnvData:
             gate_sequence_direction=jp.array(gate_sequence_direction, dtype=int, device=device),
             sim_data=sim_data,
             sensor_range=jp.array([sensor_range], dtype=jp.float32, device=device),
+            gate_size=jp.array(gate_size, dtype=jp.float32, device=device),
         )
 
 
@@ -244,8 +248,8 @@ def build_action_space(
         total_thrust_min = params["thrust_min"] * 4
         total_thrust_max = params["thrust_max"] * 4
         return spaces.Box(
-            np.array([-np.pi / 2, -np.pi / 2, -np.pi / 2, total_thrust_min], dtype=np.float32),
-            np.array([np.pi / 2, np.pi / 2, np.pi / 2, total_thrust_max], dtype=np.float32),
+            np.array([-np.pi / 2, -np.pi / 2, -np.pi, total_thrust_min], dtype=np.float32),
+            np.array([np.pi / 2, np.pi / 2, np.pi, total_thrust_max], dtype=np.float32),
         )
     raise ValueError(f"Invalid control mode: {control_mode}")
 
@@ -399,16 +403,20 @@ class RaceCoreEnv:
         gates, obstacles, drones = load_track(track)
         n_gates, n_obstacles = len(track.gates), len(track.obstacles)
         gate_sequence, gate_sequence_direction = load_gate_order(track, n_gates)
-        contact_masks = _load_contact_masks(self.sim)
+        self.drone_collisions = sim_config.get("drone_collisions", True)
+        contact_masks = _load_contact_masks(self.sim, self.drone_collisions)
         specs = {} if disturbances is None else disturbances
         disturbances = {mode: rng_spec2fn(spec) for mode, spec in specs.items()}
         specs = {} if randomizations is None else randomizations
         randomizations = {mode: rng_spec2fn(spec) for mode, spec in specs.items()}
+        default_limits = {"pos_limit_low": [-3, -3, 0.0], "pos_limit_high": [3, 3, 2.5]}
+        sim_limits = track.get("sim_limits", default_limits)
+        gate_scale = track.get("gate_scale", 1.0)
         self.settings = EnvSettings.create(
             freq=freq,
             max_episode_steps=max_episode_steps,
-            pos_limit_low=[-3, -3, 0.0],
-            pos_limit_high=[3, 3, 2.5],
+            pos_limit_low=sim_limits["pos_limit_low"],
+            pos_limit_high=sim_limits["pos_limit_high"],
             camera=sim_config.camera,
             cam_config=sim_config.cam_config[0],
             disturbances=disturbances,
@@ -422,8 +430,9 @@ class RaceCoreEnv:
             contact_masks=contact_masks,
             max_episode_steps=max_episode_steps,
             sensor_range=sensor_range,
-            pos_limit_low=[-3, -3, 0.0],
-            pos_limit_high=[3, 3, 2.5],
+            gate_size=(0.45 * gate_scale, 0.45 * gate_scale),
+            pos_limit_low=sim_limits["pos_limit_low"],
+            pos_limit_high=sim_limits["pos_limit_high"],
             nominal_gates_pos=gates.nominal_pos,
             nominal_gates_quat=gates.nominal_quat,
             nominal_obstacles_pos=obstacles.nominal_pos,
@@ -609,7 +618,7 @@ class RaceCoreEnv:
             poses **inside** the function. This way, we can only pass EnvData, which is faster to
             canonicalize.
         """
-        contact_masks = _load_contact_masks(self.sim)
+        contact_masks = _load_contact_masks(self.sim, self.drone_collisions)
         gate_ids, obstacle_ids = self.mocap_ids
         _mjx_data = self.sim.mjx_data
 
@@ -677,6 +686,11 @@ class RaceCoreEnv:
     def _load_track_into_sim(self, track: ConfigDict):
         """Load the track into the simulation."""
         gate_spec = mujoco.MjSpec.from_file(str(self.gate_spec_path))
+        gate_scale = track.get("gate_scale", 1.0)
+        for geom in gate_spec.geoms:
+            geom.pos = geom.pos * gate_scale
+            geom.size = geom.size * gate_scale
+            geom.fromto = geom.fromto * gate_scale  # Unused fromto is NaN and stays unused
         obstacle_spec = mujoco.MjSpec.from_file(str(self.obstacle_spec_path))
         frame = self.sim.spec.worldbody.add_frame()
         n_gates, n_obstacles = len(track.gates), len(track.obstacles)
@@ -818,7 +832,9 @@ def _update_target_gates(data: EnvData) -> EnvData:
     reverse = data.gate_sequence_direction[data.n_gates_passed] < 0
     gate_pos = gates_pos[jp.arange(gates_pos.shape[0])[:, None], gate_ids]
     gate_quat = gates_quat[jp.arange(gates_quat.shape[0])[:, None], gate_ids]
-    passed = gate_passed(drone_pos, data.last_drone_pos, gate_pos, gate_quat, reverse, (0.45, 0.45))
+    passed = gate_passed(
+        drone_pos, data.last_drone_pos, gate_pos, gate_quat, reverse, data.gate_size
+    )
     # Advance the gate-order progress by one if drones have passed the current waypoint.
     n_gates_passed = data.n_gates_passed + (passed & ~data.disabled_drones)
     return data.replace(n_gates_passed=n_gates_passed, last_drone_pos=data.sim_data.states.pos)
@@ -831,8 +847,14 @@ def _mark_drones_for_reset(data: EnvData) -> EnvData:
     return data.replace(marked_for_reset=marked_for_reset)
 
 
-def _load_contact_masks(sim: Sim) -> Array:
-    """Load contact masks for the simulation that zero out irrelevant contacts per drone."""
+def _load_contact_masks(sim: Sim, drone_collisions: bool) -> Array:
+    """Load contact masks for the simulation that zero out irrelevant contacts per drone.
+
+    Args:
+        sim: The simulation.
+        drone_collisions: Whether contacts between drones count. If False, drones fly through
+            each other.
+    """
     sim.contacts()  # Trigger initial contact information computation
     contact = sim.mjx_data._impl.contact
     n_contacts = len(contact.geom1[0])
@@ -851,6 +873,11 @@ def _load_contact_masks(sim: Sim) -> Array:
     geom2_valid = (geom2 >= geom_start) & (geom2 < geom_start + geom_count)
     floor_mask = geom1_valid | geom2_valid
     masks = masks & ~floor_mask  # Disable contacts with the floor
+    if not drone_collisions:
+        drone_ids = [sim.mj_model.body(f"drone:{i}").id for i in range(sim.n_drones)]
+        geom1_drone = np.isin(sim.mj_model.geom_bodyid[np.asarray(geom1)], drone_ids)
+        geom2_drone = np.isin(sim.mj_model.geom_bodyid[np.asarray(geom2)], drone_ids)
+        masks = masks & ~(geom1_drone & geom2_drone)
 
     masks = np.tile(masks[None, ...], (sim.n_worlds, 1, 1))
     return masks
