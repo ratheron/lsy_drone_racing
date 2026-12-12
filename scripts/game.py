@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,9 @@ os.environ.setdefault("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0")
 # SDL would draw the window with OpenGL, which breaks once MuJoCo's renderer switches the OpenGL
 # context, and leaves the window black. A software window does not use OpenGL
 os.environ["SDL_FRAMEBUFFER_ACCELERATION"] = "0"
+# SDL has no software window on Wayland
+if sys.platform == "linux":
+    os.environ["SDL_VIDEODRIVER"] = "x11"
 
 import mujoco
 import numpy as np
