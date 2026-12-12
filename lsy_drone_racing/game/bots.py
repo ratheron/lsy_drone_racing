@@ -28,17 +28,15 @@ DIFFICULTIES = {"Easy": 1.0, "Medium": 1.4, "Hard": 1.75}
 class Bot:
     """A bot that flies one drone of the race."""
 
-    def __init__(self, rank: int, freq: int, speed: float, drone: Drone):
-        """Create the bot of the drone with index rank.
+    def __init__(self, rank: int, speed: float, drone: Drone):
+        """Create the bot of the drone with index rank. Call reset before the first command.
 
         Args:
             rank: The index of the bot's drone.
-            freq: The control frequency in Hz.
             speed: The speed factor, see DIFFICULTIES.
             drone: The drone model of the race, for the Mellinger controller.
         """
         self.rank = rank
-        self.freq = freq
         self.max_speed = 1.3 * speed  # m/s on straight parts of the path
         self.min_speed = 0.35 * speed  # m/s in the sharpest corners
         self.max_acc = 1.2 * speed  # m/s^2 of the setpoint along the path
@@ -50,41 +48,39 @@ class Bot:
         self.obstacle_radius = 0.45  # m around an obstacle that the path avoids
         self.obstacle_clearance = 0.25  # m above an obstacle's top that the path avoids
         self.mellinger = load_fn_params(state2attitude, drone, xp=np)
-        self.reset()
 
-    def reset(self):
-        """Plan a new path from the drone's next position, e.g., after it respawned."""
-        self._path = None
+    def reset(self, obs: dict[str, NDArray]):
+        """Plan a new path from the drone's position, e.g., after it respawned."""
+        self._plan(obs)
         self._pos_err_i = np.zeros(3)  # Integral error of the Mellinger controller
 
-    def command(self, obs: dict[str, NDArray]) -> NDArray:
+    def command(self, obs: dict[str, NDArray], dt: float) -> NDArray:
         """Move the setpoint along the path and return the attitude command that follows it.
 
         Args:
             obs: The observation of all drones.
+            dt: The time in s since the last command.
 
         Returns:
             The attitude command [roll, pitch, yaw, collective thrust].
         """
-        state = self._state_command(obs)
+        state = self._state_command(obs, dt)
         pos, quat = np.asarray(obs["pos"][self.rank]), np.asarray(obs["quat"][self.rank])
         vel = np.asarray(obs["vel"][self.rank])
         action, self._pos_err_i = state2attitude(
-            pos, quat, vel, state, self._pos_err_i, ctrl_freq=self.freq, **self.mellinger
+            pos, quat, vel, state, self._pos_err_i, ctrl_freq=1 / dt, **self.mellinger
         )
         return action
 
-    def _state_command(self, obs: dict[str, NDArray]) -> NDArray:
+    def _state_command(self, obs: dict[str, NDArray], dt: float) -> NDArray:
         """Return the setpoint as state command [pos, vel, acc, quat, ang_vel]."""
         pos = np.asarray(obs["pos"][self.rank], dtype=np.float64)
         n_passed = int(obs["n_gates_passed"][self.rank])
         n_passes = len(obs["gate_sequence"][self.rank])
-        if self._path is None:
-            self._plan(obs, pos, n_passed)
-        elif n_passed < n_passes and n_passed in self._s_post:
+        if n_passed < n_passes and n_passed in self._s_post:
             # The setpoint went well past the next gate, so the drone missed it
             if self._s > self._s_post[n_passed] + 1.0:
-                self._plan(obs, pos, n_passed)
+                self._plan(obs)
 
         points, s_points, corner_speeds = self._path, self._s_points, self._corner_speeds
         j = min(int(np.searchsorted(s_points, self._s, side="right")) - 1, len(points) - 2)
@@ -93,18 +89,18 @@ class Bot:
             distance = max(s_points[k] - self._s, 0.0)
             corner_speed = max(self.min_speed, self.max_speed * corner_speeds[k])
             speed = min(speed, math.sqrt(corner_speed**2 + 2 * self.max_acc * distance))
-        dv = self.max_acc / self.freq
+        dv = self.max_acc * dt
         speed = np.clip(speed, self._speed - dv, self._speed + dv)
         lag = np.linalg.norm(self._setpoint(self._s)[0] - pos)
         speed *= np.clip((self.lead - lag) / 0.4, 0.0, 1.0)  # Wait for the drone if it falls behind
         self._speed = float(speed)
-        self._s = min(self._s + self._speed / self.freq, s_points[-1])
+        self._s = min(self._s + self._speed * dt, s_points[-1])
         setpoint, tangent = self._setpoint(self._s)
         vel = tangent * self._speed if self._s < s_points[-1] else np.zeros(3)
         if np.linalg.norm(tangent[:2]) > 0.2:  # Face along the path, except when flying vertically
             yaw_err = math.atan2(tangent[1], tangent[0]) - self._yaw
             yaw_err = (yaw_err + math.pi) % (2 * math.pi) - math.pi
-            max_step = self.max_yaw_rate / self.freq
+            max_step = self.max_yaw_rate * dt
             self._yaw += float(np.clip(yaw_err, -max_step, max_step))
         quat = R.from_euler("z", self._yaw).as_quat()
         return np.concatenate([setpoint, vel, np.zeros(3), quat, np.zeros(3)])
@@ -117,8 +113,10 @@ class Bot:
         tangent = (points[j + 1] - points[j]) / max(length, 1e-9)
         return points[j] + tangent * (s - s_points[j]), tangent
 
-    def _plan(self, obs: dict[str, NDArray], pos: NDArray, n_passed: int):
+    def _plan(self, obs: dict[str, NDArray]):
         """Plan the path from the drone's position through all remaining gates."""
+        pos = np.asarray(obs["pos"][self.rank], dtype=np.float64)
+        n_passed = int(obs["n_gates_passed"][self.rank])
         seq = np.asarray(obs["gate_sequence"][self.rank])
         dirs = np.asarray(obs["gate_sequence_direction"][self.rank])
         gates_pos = np.asarray(obs["gates_pos"][self.rank], dtype=np.float64)

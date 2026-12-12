@@ -18,12 +18,16 @@ import pygame
 from crazyflow.dynamics import load_params
 from scipy.spatial.transform import Rotation as R
 
+from lsy_drone_racing.game.control import ControlThread
 from lsy_drone_racing.game.menu import draw_hints, font
 from lsy_drone_racing.game.pilot import Pilot, reset_held
 from lsy_drone_racing.game.records import Run
 from lsy_drone_racing.game.view import draw_arrow
 
 if TYPE_CHECKING:
+    from jax import Array
+    from numpy.typing import NDArray
+
     from lsy_drone_racing.game.bots import Bot
     from lsy_drone_racing.game.env import GameEnv
     from lsy_drone_racing.game.menu import MenuInput
@@ -95,15 +99,16 @@ def race(
     n_players, n_drones = len(players), env.sim.n_drones
     params = load_params(env.sim.dynamics, env.sim.drone)
     hover_thrust = params["mass"] * 9.81
-    pilots = [Pilot(freq, hover_thrust, params["thrust_max"] * 4) for _ in players]
-    obs, _ = env.reset()
-    yaws = R.from_quat(np.asarray(obs["quat"])).as_euler("xyz")[:, 2]
-    for pilot, yaw in zip(pilots, yaws):
-        pilot.reset(yaw)
-    for bot in bots:
-        bot.reset()
+    thrust_max = params["thrust_max"] * 4
+    pilots = [
+        Pilot(i, menu_input.gamepads, player.gamepad, player.keyboard, hover_thrust, thrust_max)
+        for i, player in enumerate(players)
+    ]
+    obs = _numpy(env.reset()[0])
+    yaws = R.from_quat(obs["quat"]).as_euler("xyz")[:, 2]
     idle = np.zeros((n_drones, 4), dtype=np.float32)
     idle[:, 2], idle[:, 3] = yaws, IDLE_THRUST * hover_thrust
+    controls = {c.rank: ControlThread(c, freq, idle[c.rank]) for c in [*pilots, *bots]}
     start_step = COUNTDOWN * freq
     record = Record(n_players)
     chase = [False] * n_players
@@ -115,109 +120,117 @@ def race(
     step = 0
     clock = pygame.time.Clock()
     t_start = time.perf_counter()
-    while True:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                return record.result("closed", env, places)
-            device_action = menu_input.device_action(event)
-            if device_action is None:
-                continue
-            device, action = device_action
-            if action == "quit" and any(player.uses(device) for player in players):
-                return record.result("quit", env, places)
-            for i, player in enumerate(players):
-                if action == "camera" and player.uses(device):
-                    chase[i] = not chase[i]
-        n_steps = int((time.perf_counter() - t_start) * freq) - step
-        if n_steps > MAX_STEPS_PER_FRAME:
-            t_start += (n_steps - MAX_STEPS_PER_FRAME) / freq
-            n_steps = MAX_STEPS_PER_FRAME
-        for _ in range(n_steps):
-            actions = idle.copy()
-            if step >= start_step:
-                for i, (player, pilot) in enumerate(zip(players, pilots)):
-                    gamepad = menu_input.gamepads.get(player.gamepad)
-                    actions[i] = pilot.command(gamepad, np.asarray(obs["quat"][i]), player.keyboard)
+    try:
+        while True:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    return record.result("closed", env, places)
+                device_action = menu_input.device_action(event)
+                if device_action is None:
+                    continue
+                device, action = device_action
+                if action == "quit" and any(player.uses(device) for player in players):
+                    return record.result("quit", env, places)
+                for i, player in enumerate(players):
+                    if action == "camera" and player.uses(device):
+                        chase[i] = not chase[i]
+            n_steps = int((time.perf_counter() - t_start) * freq) - step
+            if n_steps > MAX_STEPS_PER_FRAME:
+                t_start += (n_steps - MAX_STEPS_PER_FRAME) / freq
+                n_steps = MAX_STEPS_PER_FRAME
+            for _ in range(n_steps):
+                actions = idle.copy()
+                if step >= start_step:
+                    for rank, control in controls.items():
+                        actions[rank] = control.action()
+                n_passed = np.asarray(obs["n_gates_passed"])[:n_players]
+                obs = _numpy(env.step(actions)[0])
+                step += 1
                 for bot in bots:
-                    actions[bot.rank] = bot.command(obs)
-            n_passed = np.asarray(obs["n_gates_passed"])[:n_players]
-            obs, *_ = env.step(actions)
-            step += 1
-            for bot in bots:
-                if env.respawned[bot.rank]:
-                    bot.reset()  # The bot plans from where it respawned
-            if step >= start_step:
-                race_time = (step - start_step) / freq
-                for i in record.add(race_time, obs, n_passed):
-                    if ghost is not None and i == 0:
-                        delta = race_time - ghost.gate_times[len(record.gate_times[0]) - 1]
-                        color = AHEAD if delta <= 0 else BEHIND
-                        split = (race_time + SPLIT_TIME, f"{delta:+.2f}", color)
-            if not np.isnan(env.finish_times[:n_players]).any():
-                return record.result("finished", env, places)
-            for i, (player, pilot) in enumerate(zip(players, pilots)):
-                held = reset_held(menu_input.gamepads.get(player.gamepad), player.keyboard)
-                if step <= start_step or not held or not np.isnan(env.finish_times[i]):
-                    reset_steps[i] = None
-                elif reset_steps[i] is None:
-                    reset_steps[i] = step + round(RESET_HOLD * freq)
-                elif step >= reset_steps[i]:
-                    obs = env.reset_to_gates(np.arange(n_drones) == i)
-                    pilot.reset(R.from_quat(np.asarray(obs["quat"][i])).as_euler("xyz")[2])
-                    reset_steps[i] = math.inf
+                    if env.respawned[bot.rank]:
+                        controls[bot.rank].reset()  # The bot plans from where it respawned
+                if step >= start_step:
+                    race_time = (step - start_step) / freq
+                    for i in record.add(race_time, obs, n_passed):
+                        if ghost is not None and i == 0:
+                            delta = race_time - ghost.gate_times[len(record.gate_times[0]) - 1]
+                            color = AHEAD if delta <= 0 else BEHIND
+                            split = (race_time + SPLIT_TIME, f"{delta:+.2f}", color)
+                if not np.isnan(env.finish_times[:n_players]).any():
+                    return record.result("finished", env, places)
+                for i, player in enumerate(players):
+                    held = reset_held(menu_input.gamepads.get(player.gamepad), player.keyboard)
+                    if step <= start_step or not held or not np.isnan(env.finish_times[i]):
+                        reset_steps[i] = None
+                    elif reset_steps[i] is None:
+                        reset_steps[i] = step + round(RESET_HOLD * freq)
+                    elif step >= reset_steps[i]:
+                        obs = _numpy(env.reset_to_gates(np.arange(n_drones) == i))
+                        controls[i].reset()
+                        reset_steps[i] = math.inf
+                if step >= start_step:
+                    for control in controls.values():
+                        control.observe(obs, step)
 
-        env.sync_render()
-        places = _places(env, obs)
-        racing = np.flatnonzero(np.isnan(env.finish_times))
-        leader = int(racing[np.argmin(places[racing])]) if racing.size else 0
-        race_time = max(step - start_step, 0) / freq
-        gate_sequence = np.asarray(env.data.gate_sequence)
-        n_gates = len(env.track.gates)
-        screen = pygame.display.get_surface()
-        screen.fill("black")  # The corner without a view, e.g., with 3 players
-        for i, (player, panel) in enumerate(zip(players, split_screen(screen, n_players))):
-            finished = not np.isnan(env.finish_times[i])
-            drone = leader if finished else i  # Players who finished watch the race
-            n_passed = int(obs["n_gates_passed"][drone])
-            next_gate = int(gate_sequence[min(n_passed, len(gate_sequence) - 1)])
-            after = n_passed + 1
-            after_gate = int(gate_sequence[after]) if after < len(gate_sequence) else None
-            pose = ghost.pose(race_time) if ghost is not None and i == 0 else None
-            chased = chase[i] or finished
-            image = view.render(panel.get_size(), drone, chased, next_gate, after_gate, pose)
-            panel.blit(pygame.image.frombuffer(image, panel.get_size(), "RGB"), (0, 0))
-            width, height = panel.get_size()
-            small, big = font(height // 16), font(height // 3)
-            place = f"{ordinal(places[i])}   " if n_drones > 1 else ""
-            if finished:
-                finish = format_time(env.finish_times[i] - COUNTDOWN)
-                _label(panel, small, f"{place}{player.name} finished in {finish}", topleft=(16, 16))
-                continue
-            lap, gate = n_passed // n_gates + 1, n_passed % n_gates + 1
-            n_laps = len(gate_sequence) // n_gates
-            status = f"{place}{player.name}   Lap {lap}/{n_laps}   Gate {gate}/{n_gates}"
-            _label(panel, small, status, topleft=(16, 16))
-            clock_label = _label(panel, small, format_time(race_time), topright=(width - 16, 16))
-            if step >= start_step:  # Before the start, the hints are at the bottom
-                gate_pos = env.sim.mj_data.xpos[view.gate_ids[next_gate]]
-                draw_arrow(panel, np.asarray(obs["pos"][i]), np.asarray(obs["quat"][i]), gate_pos)
-            if i == 0 and split is not None and race_time < split[0]:
-                _label(panel, small, split[1], split[2], topright=clock_label.bottomright)
-            center = (width // 2, height // 2)
-            if step < start_step:
-                _label(panel, big, str(math.ceil((start_step - step) / freq)), center=center)
-                if player.keyboard and player.gamepad is not None:
-                    device = menu_input.device  # The device used last
-                else:
-                    device = "keyboard" if player.keyboard else "gamepad"
-                draw_hints(panel, CONTROL_HINTS, device)
-            elif race_time < GO_TIME:
-                _label(panel, big, "GO!", AHEAD, center=center)
-            if reset_steps[i] is not None and math.isfinite(reset_steps[i]):
-                seconds = (reset_steps[i] - step) / freq
-                _label(panel, small, f"Reset in {seconds:.1f}", ORANGE, center=center)
-        pygame.display.flip()
-        clock.tick(settings.framerate)
+            env.sync_render()
+            places = _places(env, obs)
+            racing = np.flatnonzero(np.isnan(env.finish_times))
+            leader = int(racing[np.argmin(places[racing])]) if racing.size else 0
+            race_time = max(step - start_step, 0) / freq
+            gate_sequence = np.asarray(env.data.gate_sequence)
+            n_gates = len(env.track.gates)
+            screen = pygame.display.get_surface()
+            screen.fill("black")  # The corner without a view, e.g., with 3 players
+            for i, (player, panel) in enumerate(zip(players, split_screen(screen, n_players))):
+                finished = not np.isnan(env.finish_times[i])
+                drone = leader if finished else i  # Players who finished watch the race
+                n_passed = int(obs["n_gates_passed"][drone])
+                next_gate = int(gate_sequence[min(n_passed, len(gate_sequence) - 1)])
+                after = n_passed + 1
+                after_gate = int(gate_sequence[after]) if after < len(gate_sequence) else None
+                pose = ghost.pose(race_time) if ghost is not None and i == 0 else None
+                chased = chase[i] or finished
+                image = view.render(panel.get_size(), drone, chased, next_gate, after_gate, pose)
+                panel.blit(pygame.image.frombuffer(image, panel.get_size(), "RGB"), (0, 0))
+                width, height = panel.get_size()
+                small, big = font(height // 16), font(height // 3)
+                place = f"{ordinal(places[i])}   " if n_drones > 1 else ""
+                if finished:
+                    finish = format_time(env.finish_times[i] - COUNTDOWN)
+                    _label(
+                        panel, small, f"{place}{player.name} finished in {finish}", topleft=(16, 16)
+                    )
+                    continue
+                lap, gate = n_passed // n_gates + 1, n_passed % n_gates + 1
+                n_laps = len(gate_sequence) // n_gates
+                status = f"{place}{player.name}   Lap {lap}/{n_laps}   Gate {gate}/{n_gates}"
+                _label(panel, small, status, topleft=(16, 16))
+                clock_label = _label(
+                    panel, small, format_time(race_time), topright=(width - 16, 16)
+                )
+                if step >= start_step:  # Before the start, the hints are at the bottom
+                    gate_pos = env.sim.mj_data.xpos[view.gate_ids[next_gate]]
+                    draw_arrow(panel, obs["pos"][i], obs["quat"][i], gate_pos)
+                if i == 0 and split is not None and race_time < split[0]:
+                    _label(panel, small, split[1], split[2], topright=clock_label.bottomright)
+                center = (width // 2, height // 2)
+                if step < start_step:
+                    _label(panel, big, str(math.ceil((start_step - step) / freq)), center=center)
+                    if player.keyboard and player.gamepad is not None:
+                        device = menu_input.device  # The device used last
+                    else:
+                        device = "keyboard" if player.keyboard else "gamepad"
+                    draw_hints(panel, CONTROL_HINTS, device)
+                elif race_time < GO_TIME:
+                    _label(panel, big, "GO!", AHEAD, center=center)
+                if reset_steps[i] is not None and math.isfinite(reset_steps[i]):
+                    seconds = (reset_steps[i] - step) / freq
+                    _label(panel, small, f"Reset in {seconds:.1f}", ORANGE, center=center)
+            pygame.display.flip()
+            clock.tick(settings.framerate)
+    finally:
+        for control in controls.values():
+            control.close()
 
 
 class Record:
@@ -255,6 +268,11 @@ class Record:
             for i in range(self.n_players)
         ]
         return Result(status, env.finish_times - COUNTDOWN, places, runs)
+
+
+def _numpy(obs: dict[str, Array]) -> dict[str, NDArray]:
+    """Return the observation as NumPy arrays, which controllers read much faster than JAX's."""
+    return {key: np.asarray(value) for key, value in obs.items()}
 
 
 def split_screen(screen: pygame.Surface, n: int) -> list[pygame.Surface]:

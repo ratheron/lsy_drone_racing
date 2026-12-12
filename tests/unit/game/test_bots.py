@@ -12,9 +12,11 @@ def test_bots_finish_without_crashes():
     freq = 50
     env = GameEnv(load_config(TRACKS_DIR / "figure8.toml"), len(DIFFICULTIES), freq, 500)
     obs, _ = env.reset()
-    bots = [Bot(i, freq, speed, env.sim.drone) for i, speed in enumerate(DIFFICULTIES.values())]
+    bots = [Bot(i, speed, env.sim.drone) for i, speed in enumerate(DIFFICULTIES.values())]
+    for bot in bots:
+        bot.reset(obs)
     for _ in range(120 * freq):
-        obs, _, terminated, _, _ = env.step(np.array([bot.command(obs) for bot in bots]))
+        obs, _, terminated, _, _ = env.step(np.array([bot.command(obs, 1 / freq) for bot in bots]))
         assert not env.respawned.any()
         if terminated:
             break

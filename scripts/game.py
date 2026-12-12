@@ -224,7 +224,7 @@ def multiplayer_race(
     """
     n_players = len(players)
     env, view = load_race(settings, n_players + n_bots)
-    bots = [Bot(n_players + i, settings.control_freq, speed, env.sim.drone) for i in range(n_bots)]
+    bots = [Bot(n_players + i, speed, env.sim.drone) for i in range(n_bots)]
     taken = [player.color for player in players]
     colors = taken + [c for c in PLAYER_COLORS.values() if c not in taken][:n_bots]
     view.color_drones(colors)
