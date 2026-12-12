@@ -44,7 +44,14 @@ from lsy_drone_racing.game.menu import (
     font,
 )
 from lsy_drone_racing.game.pilot import Pilot, reset_held
-from lsy_drone_racing.game.records import Run, ghost_path, load_run, save_run
+from lsy_drone_racing.game.records import (
+    Run,
+    add_finish,
+    best_times,
+    ghost_path,
+    load_run,
+    save_run,
+)
 from lsy_drone_racing.game.settings import (
     CONTROL_FREQS,
     FRAMERATES,
@@ -76,6 +83,7 @@ IDLE_THRUST = 0.9  # Share of the hover thrust before the start, which spins up 
 # race slows down instead of skipping ever more steps
 MAX_STEPS_PER_FRAME = 5
 SPLIT_TIME = 2.0  # s that the time difference to the best run stays on screen after each gate
+LEADERBOARD_SIZE = 10
 SETTINGS_MENU = ["Gameplay", "Video", "Audio"]
 
 
@@ -118,6 +126,9 @@ def main_menu(menu_input: MenuInput, settings: Settings):
         if MAIN_MENU[selected] == "Single player":
             if not time_trial(menu_input, settings):
                 return
+        elif MAIN_MENU[selected] == "Leaderboard":
+            if not leaderboard(menu_input, settings):
+                return
         elif MAIN_MENU[selected] == "Settings":
             if not settings_menu(menu_input, settings):
                 return
@@ -126,6 +137,34 @@ def main_menu(menu_input: MenuInput, settings: Settings):
             title = MAIN_MENU[selected]
             if message_screen(menu_input, settings, title, ["Coming soon"], hints_back) is None:
                 return
+
+
+def leaderboard(menu_input: MenuInput, settings: Settings) -> bool:
+    """Show the best time of each player on the track, with the player highlighted.
+
+    Returns:
+        False if the window was closed, True otherwise.
+    """
+    track = load_config(TRACKS_DIR / f"{TRACK}.toml")
+    times = best_times(data_dir() / "leaderboard.json", TRACK)[:LEADERBOARD_SIZE]
+    lines = [f"{i + 1}.   {name}   {format_time(t)}" for i, (name, t) in enumerate(times)]
+    players = [name for name, _ in times]
+    highlight = players.index(settings.player_name) if settings.player_name in players else None
+    clock = pygame.time.Clock()
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if menu_input.action(event) == "back":
+                return True
+        screen = pygame.display.get_surface()
+        screen.fill(BACKGROUND)
+        draw_title(screen, "Leaderboard")
+        draw_subtitle(screen, track.name)
+        draw_lines(screen, lines or ["No times yet"], highlight)
+        draw_hints(screen, [("back", "Back")], menu_input.device)
+        pygame.display.flip()
+        clock.tick(settings.framerate)
 
 
 def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
@@ -153,11 +192,15 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
             status, run = race(menu_input, settings, env, view, best)
             if status != "finished":
                 return status == "quit"
+            board_path = data_dir() / "leaderboard.json"
+            add_finish(board_path, TRACK, settings.player_name, run.time)
+            players = [name for name, _ in best_times(board_path, TRACK)]
+            rank = f"Rank {players.index(settings.player_name) + 1} of {len(players)}"
             if best is None or run.time < best.time:
                 save_run(run, best_path)
-                subtitle = "New best!"
+                subtitle = f"New best!   {rank}"
             else:
-                subtitle = f"Best {format_time(best.time)}   +{run.time - best.time:.2f}"
+                subtitle = f"Best {format_time(best.time)}   +{run.time - best.time:.2f}   {rank}"
             action, selected = menu_screen(
                 menu_input, settings, format_time(run.time), ["Retry", "Menu"], 0, hints, subtitle
             )

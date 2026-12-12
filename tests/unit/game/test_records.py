@@ -3,7 +3,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lsy_drone_racing.game.records import Run, ghost_path, load_run, save_run
+from lsy_drone_racing.game.records import (
+    Run,
+    add_finish,
+    best_times,
+    ghost_path,
+    load_run,
+    save_run,
+)
 
 
 def make_run() -> Run:
@@ -41,3 +48,13 @@ def test_run_round_trip(tmp_path: Path):
 @pytest.mark.unit
 def test_ghost_path_is_a_valid_file_name(tmp_path: Path):
     assert ghost_path(tmp_path, "figure8", "Ana/Bo:?").name == "figure8-Ana_Bo__.npz"
+
+
+@pytest.mark.unit
+def test_best_times_per_player(tmp_path: Path):
+    path = tmp_path / "leaderboard.json"
+    assert best_times(path, "figure8") == []
+    for player, time in (("Ana", 30.0), ("Bo", 25.0), ("Ana", 20.0), ("Ana", 40.0)):
+        add_finish(path, "figure8", player, time)
+    add_finish(path, "other", "Cy", 10.0)
+    assert best_times(path, "figure8") == [("Ana", 20.0), ("Bo", 25.0)]

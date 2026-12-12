@@ -135,13 +135,13 @@ def draw_options(
         screen.blit(text, text.get_rect(midleft=(center + option_font.size("  ")[0], y)))
 
 
-def draw_lines(screen: pygame.Surface, lines: list[str]):
-    """Draw lines of text centered on the screen."""
+def draw_lines(screen: pygame.Surface, lines: list[str], highlight: int | None = None):
+    """Draw lines of text centered on the screen, with the line at index highlight highlighted."""
     line_font = font(screen.get_height() // 20)
     spacing = line_font.get_linesize() * 1.3
-    top = screen.get_height() * 0.5 - spacing * (len(lines) - 1) / 2
+    top = screen.get_height() * 0.55 - spacing * (len(lines) - 1) / 2
     for i, line in enumerate(lines):
-        text = line_font.render(line, True, "white")
+        text = line_font.render(line, True, SELECTED if i == highlight else "white")
         screen.blit(text, text.get_rect(center=(screen.get_width() // 2, top + i * spacing)))
 
 

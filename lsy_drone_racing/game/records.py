@@ -1,9 +1,11 @@
-"""Best runs of the players, which the time trial replays as ghosts."""
+"""Records of the time trial: the finishes on the leaderboard, and the best runs as ghosts."""
 
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -57,3 +59,23 @@ def save_run(run: Run, path: Path):
     """Save a run, e.g., a new best run."""
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, **dataclasses.asdict(run))
+
+
+def add_finish(path: Path, track: str, player: str, time: float):
+    """Add a finish of a player on a track to the leaderboard file, which keeps every finish."""
+    board = json.loads(path.read_text()) if path.exists() else {}
+    date = datetime.now().isoformat(timespec="seconds")
+    board.setdefault(track, []).append({"name": player, "time": time, "date": date})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")  # Replacing the file at once keeps it whole if the game stops
+    tmp.write_text(json.dumps(board, indent=1))
+    tmp.replace(path)
+
+
+def best_times(path: Path, track: str) -> list[tuple[str, float]]:
+    """Return the best time of each player on a track from the leaderboard file, fastest first."""
+    board = json.loads(path.read_text()) if path.exists() else {}
+    best = {}
+    for finish in board.get(track, []):
+        best[finish["name"]] = min(finish["time"], best.get(finish["name"], np.inf))
+    return sorted(best.items(), key=lambda item: item[1])

@@ -1,5 +1,6 @@
 # Figure 8 with a reverse split-S at its right tip, raced for 3 laps. Same format as [env.track] in
 # the configs in config/. Positions in m, angles in rad, heights from the ground to the gate center.
+name = "Figure 8"
 randomize = false
 gate_scale = 2.0  # Gates are 1.44m wide (outer frame) with a 0.8m wide opening
 
