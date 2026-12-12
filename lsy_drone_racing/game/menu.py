@@ -24,6 +24,8 @@ KEYS = {
     pygame.K_RETURN: "forward",
     pygame.K_KP_ENTER: "forward",
     pygame.K_BACKSPACE: "back",
+    pygame.K_c: "camera",
+    pygame.K_ESCAPE: "quit",
 }
 BUTTONS = {
     pygame.CONTROLLER_BUTTON_DPAD_UP: "up",
@@ -32,6 +34,8 @@ BUTTONS = {
     pygame.CONTROLLER_BUTTON_DPAD_RIGHT: "right",
     pygame.CONTROLLER_BUTTON_A: "forward",
     pygame.CONTROLLER_BUTTON_B: "back",
+    pygame.CONTROLLER_BUTTON_Y: "camera",
+    pygame.CONTROLLER_BUTTON_START: "quit",
 }
 BACKGROUND = (18, 20, 26)
 SELECTED = (255, 140, 0)
@@ -40,6 +44,7 @@ UNSAVED = (110, 190, 255)
 KEYCAP = (70, 72, 80)
 BUTTON_A = (90, 170, 60)
 BUTTON_B = (210, 50, 40)
+BUTTON_Y = (230, 180, 30)
 
 
 class MenuInput:
@@ -55,7 +60,7 @@ class MenuInput:
             self.device = "gamepad"
 
     def action(self, event: pygame.event.Event) -> str | None:
-        """Return the menu action of an event: "up", "down", "left", "right", "forward", "back"."""
+        """Return the action of an event, e.g., "up", see KEYS and BUTTONS, or None."""
         if event.type == pygame.KEYDOWN and event.key in KEYS:
             self.device = "keyboard"
             return KEYS[event.key]
@@ -94,6 +99,12 @@ def draw_title(screen: pygame.Surface, title: str):
     """Draw a title at the top of the screen."""
     text = font(screen.get_height() // 7).render(title, True, "white")
     screen.blit(text, text.get_rect(midtop=(screen.get_width() // 2, screen.get_height() // 10)))
+
+
+def draw_subtitle(screen: pygame.Surface, subtitle: str):
+    """Draw a subtitle below the title."""
+    text = font(screen.get_height() // 18).render(subtitle, True, UNSELECTED)
+    screen.blit(text, text.get_rect(midtop=(screen.get_width() // 2, screen.get_height() // 4)))
 
 
 def draw_menu(screen: pygame.Surface, items: list[str], selected: int):
@@ -137,20 +148,29 @@ def draw_lines(screen: pygame.Surface, lines: list[str]):
 def draw_hints(screen: pygame.Surface, hints: list[tuple[str, str]], device: str):
     """Draw what to press at the bottom of the screen, for the keyboard or the gamepad.
 
+    Hints that do not fit next to each other go into more rows.
+
     Args:
         screen: The screen to draw on.
-        hints: The actions "select", "change", "forward" or "back" with what they do, e.g.,
-            ("back", "Back").
+        hints: The actions with what they do, e.g., ("back", "Back"). See `_hint` for the
+            actions.
         device: "keyboard" or "gamepad".
     """
     size = max(screen.get_height() // 22, 12)
     surfaces = [_hint(action, label, device, size) for action, label in hints]
     gap = 2 * size
-    x = (screen.get_width() - sum(s.get_width() for s in surfaces) - gap * (len(surfaces) - 1)) // 2
-    y = screen.get_height() - 2 * size
+    rows = [[]]
     for surface in surfaces:
-        screen.blit(surface, surface.get_rect(midleft=(x, y)))
-        x += surface.get_width() + gap
+        width = sum(s.get_width() + gap for s in rows[-1]) + surface.get_width()
+        if rows[-1] and width > 0.95 * screen.get_width():
+            rows.append([])
+        rows[-1].append(surface)
+    for i, row in enumerate(rows):
+        x = (screen.get_width() - sum(s.get_width() for s in row) - gap * (len(row) - 1)) // 2
+        y = screen.get_height() - 2 * size * (len(rows) - i)
+        for surface in row:
+            screen.blit(surface, surface.get_rect(midleft=(x, y)))
+            x += surface.get_width() + gap
 
 
 def _hint(action: str, label: str, device: str, size: int) -> pygame.Surface:
@@ -161,10 +181,22 @@ def _hint(action: str, label: str, device: str, size: int) -> pygame.Surface:
         ("keyboard", "forward"): [_key("Enter", size)],
         ("keyboard", "back"): [_key("Backspace", size)],
         ("keyboard", "cancel"): [_key("Esc", size)],
+        ("keyboard", "quit"): [_key("Esc", size)],
+        ("keyboard", "camera"): [_key("C", size)],
+        ("keyboard", "reset"): [_key("R", size)],
+        ("keyboard", "thrust"): [_key("W", size), _key("S", size)],
+        ("keyboard", "yaw"): [_key("A", size), _key("D", size)],
+        ("keyboard", "tilt"): [_arrow_key(size, d) for d in ("up", "down", "left", "right")],
         ("gamepad", "select"): [_dpad(size, vertical=True)],
         ("gamepad", "change"): [_dpad(size, vertical=False)],
         ("gamepad", "forward"): [_button("A", BUTTON_A, size)],
         ("gamepad", "back"): [_button("B", BUTTON_B, size)],
+        ("gamepad", "quit"): [_key("Start", size)],
+        ("gamepad", "camera"): [_button("Y", BUTTON_Y, size)],
+        ("gamepad", "reset"): [_button("A", BUTTON_A, size)],
+        ("gamepad", "thrust"): [_key("LT", size), _key("RT", size)],
+        ("gamepad", "yaw"): [_key("Left stick", size)],
+        ("gamepad", "tilt"): [_key("Right stick", size)],
     }[(device, action)]
     glyphs.append(font(size).render(label, True, "white"))
     pad = size // 3

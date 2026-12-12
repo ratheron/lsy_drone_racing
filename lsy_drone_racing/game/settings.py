@@ -47,7 +47,8 @@ def load_settings(path: Path) -> Settings:
     if not path.exists():
         return Settings()
     data = json.loads(path.read_text())
-    data["resolution"] = tuple(data["resolution"])  # JSON has no tuples
+    if "resolution" in data:  # Files of older versions miss newer settings
+        data["resolution"] = tuple(data["resolution"])  # JSON has no tuples
     return Settings(**data)
 
 

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jp
+import mujoco
 import numpy as np
 from ml_collections import ConfigDict
 from scipy.spatial.transform import Rotation as R
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
 RESPAWN_DISTANCE = 0.5  # m behind the crash, or before the gate for resets to the last gate
+NO_LIMIT = 2**31 - 1  # Steps of races without time limit, the most that the env can count
 
 
 class GameEnv(MultiDroneRaceEnv):
@@ -33,7 +35,12 @@ class GameEnv(MultiDroneRaceEnv):
     """
 
     def __init__(
-        self, track: ConfigDict, n_drones: int, control_freq: int, sim_freq: int, time_limit: float
+        self,
+        track: ConfigDict,
+        n_drones: int,
+        control_freq: int,
+        sim_freq: int,
+        time_limit: float | None = None,
     ):
         """Create the race.
 
@@ -42,7 +49,7 @@ class GameEnv(MultiDroneRaceEnv):
             n_drones: The number of drones.
             control_freq: The frequency in Hz at which the env steps and takes commands.
             sim_freq: The frequency in Hz of the physics simulation, a multiple of control_freq.
-            time_limit: The time in s after which the race ends.
+            time_limit: The time in s after which the race ends, or None for races without limit.
         """
         assert n_drones <= len(track.drones), f"The track has {len(track.drones)} start positions"
         track = track.copy_and_resolve_references()
@@ -66,7 +73,7 @@ class GameEnv(MultiDroneRaceEnv):
             sim_config=sim_config,
             track=track,
             control_mode="attitude",
-            max_episode_steps=round(time_limit * control_freq),
+            max_episode_steps=NO_LIMIT if time_limit is None else round(time_limit * control_freq),
         )
         self.start_pos = np.array([d["pos"] for d in track.drones], dtype=np.float32)
         rpy = [d["rpy"] for d in track.drones]
@@ -98,6 +105,17 @@ class GameEnv(MultiDroneRaceEnv):
         new = finished & np.isnan(self.finish_times)
         self.finish_times[new] = int(self.data.steps[0]) / self.settings.freq
         return obs, reward, bool(finished.all()), truncated, info
+
+    def sync_render(self):
+        """Update the MuJoCo data of the sim, which renderers draw, to the current state."""
+        self.data, self.sim.mjx_data = self._render_sync(self.data, self.sim.mjx_data)
+        self.sim.mj_data.qpos[:] = np.asarray(self.sim.mjx_data.qpos)[0]
+        self.sim.mj_data.mocap_pos[:] = np.asarray(self.sim.mjx_data.mocap_pos)[0]
+        self.sim.mj_data.mocap_quat[:] = np.asarray(self.sim.mjx_data.mocap_quat)[0]
+        # mj_forward would raise on drones that touch the floor, as drones are static mocap bodies
+        mujoco.mj_kinematics(self.sim.mj_model, self.sim.mj_data)
+        mujoco.mj_comPos(self.sim.mj_model, self.sim.mj_data)
+        mujoco.mj_camlight(self.sim.mj_model, self.sim.mj_data)
 
     def reset_to_gates(self, mask: np.ndarray) -> dict:
         """Put drones at rest RESPAWN_DISTANCE before the last gate they passed, facing through it.

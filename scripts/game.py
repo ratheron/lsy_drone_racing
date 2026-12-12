@@ -12,6 +12,7 @@ settings are kept in a file, see `lsy_drone_racing.game.settings`.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 from typing import TYPE_CHECKING
@@ -19,11 +20,18 @@ from typing import TYPE_CHECKING
 # Gamepad buttons go by their position on an XBOX controller, also on Nintendo controllers, whose
 # A and B are swapped
 os.environ.setdefault("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0")
+# SDL would draw the window with OpenGL, which breaks once MuJoCo's renderer switches the OpenGL
+# context, and leaves the window black. A software window does not use OpenGL
+os.environ["SDL_FRAMEBUFFER_ACCELERATION"] = "0"
 
 import mujoco
+import numpy as np
 import pygame
+from crazyflow.dynamics import load_params
 from OpenGL import GL  # After mujoco, which picks the OpenGL platform
+from scipy.spatial.transform import Rotation as R
 
+from lsy_drone_racing.game.env import TRACKS_DIR, GameEnv
 from lsy_drone_racing.game.menu import (
     BACKGROUND,
     MenuInput,
@@ -31,8 +39,11 @@ from lsy_drone_racing.game.menu import (
     draw_lines,
     draw_menu,
     draw_options,
+    draw_subtitle,
     draw_title,
+    font,
 )
+from lsy_drone_racing.game.pilot import Pilot, reset_held
 from lsy_drone_racing.game.settings import (
     CONTROL_FREQS,
     FRAMERATES,
@@ -45,6 +56,8 @@ from lsy_drone_racing.game.settings import (
     save_settings,
     settings_path,
 )
+from lsy_drone_racing.game.view import RaceView, draw_arrow
+from lsy_drone_racing.utils import load_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -52,6 +65,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAIN_MENU = ["Single player", "Multiplayer", "Leaderboard", "Settings", "Quit"]
+TRACK = "figure8"
+COUNTDOWN = 3  # s before the start
+GO_TIME = 1.0  # s that "GO!" stays on screen
+RESET_HOLD = 2.0  # s that the player holds A or R to reset the drone to the last gate
+IDLE_THRUST = 0.9  # Share of the hover thrust before the start, which spins up the rotors
+# Most physics steps between two frames. If drawing a frame takes longer than this many steps, the
+# race slows down instead of skipping ever more steps
+MAX_STEPS_PER_FRAME = 5
 SETTINGS_MENU = ["Gameplay", "Video", "Audio"]
 
 
@@ -91,7 +112,10 @@ def main_menu(menu_input: MenuInput, settings: Settings):
         )
         if action is None or MAIN_MENU[selected] == "Quit":
             return
-        if MAIN_MENU[selected] == "Settings":
+        if MAIN_MENU[selected] == "Single player":
+            if not time_trial(menu_input, settings):
+                return
+        elif MAIN_MENU[selected] == "Settings":
             if not settings_menu(menu_input, settings):
                 return
         else:
@@ -99,6 +123,142 @@ def main_menu(menu_input: MenuInput, settings: Settings):
             title = MAIN_MENU[selected]
             if message_screen(menu_input, settings, title, ["Coming soon"], hints_back) is None:
                 return
+
+
+def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
+    """Let the player race the track alone against the clock until they go back to the menu.
+
+    Returns:
+        False if the window was closed, True otherwise.
+    """
+    screen = pygame.display.get_surface()
+    screen.fill(BACKGROUND)
+    draw_title(screen, "Loading")
+    pygame.display.flip()
+    track = load_config(TRACKS_DIR / f"{TRACK}.toml")
+    env = GameEnv(track, 1, settings.control_freq, settings.sim_freq)
+    view = RaceView(env)
+    try:
+        # Compile all functions of the race now, so it does not stall later
+        env.reset()
+        env.step(np.zeros((1, 4), dtype=np.float32))
+        env.reset_to_gates(np.ones(1, dtype=bool))
+        hints = [("select", "Select"), ("forward", "OK")]
+        while True:
+            status, race_time = race(menu_input, settings, env, view)
+            if status != "finished":
+                return status == "quit"
+            title = format_time(race_time)
+            action, selected = menu_screen(
+                menu_input, settings, title, ["Retry", "Menu"], 0, hints, "Finished!"
+            )
+            if action is None:
+                return False
+            if selected == 1:
+                return True
+    finally:
+        view.close()
+        env.close()
+
+
+def race(
+    menu_input: MenuInput, settings: Settings, env: GameEnv, view: RaceView
+) -> tuple[str, float]:
+    """Fly one run of the time trial: count down, then race until the finish.
+
+    The drone steps at the control frequency by the clock, independent of the framerate.
+
+    Returns:
+        "finished" and the race time in s, or "quit" or "closed" if the player quit or closed the
+        window, and NaN.
+    """
+    freq = settings.control_freq
+    params = load_params(env.sim.dynamics, env.sim.drone)
+    hover_thrust = params["mass"] * 9.81
+    pilot = Pilot(freq, hover_thrust, params["thrust_max"] * 4)
+    obs, _ = env.reset()
+    start_yaw = R.from_quat(np.asarray(obs["quat"][0])).as_euler("xyz")[2]
+    pilot.reset(start_yaw)
+    idle = np.array([[0.0, 0.0, start_yaw, IDLE_THRUST * hover_thrust]], dtype=np.float32)
+    start_step = COUNTDOWN * freq
+    n_gates = len(env.track.gates)
+    n_laps = env.data.gate_sequence.shape[0] // n_gates
+    chase, reset_step, step = False, None, 0
+    clock = pygame.time.Clock()
+    t_start = time.perf_counter()
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return "closed", math.nan
+            action = menu_input.action(event)
+            if action == "quit":
+                return "quit", math.nan
+            if action == "camera":
+                chase = not chase
+        n_steps = int((time.perf_counter() - t_start) * freq) - step
+        if n_steps > MAX_STEPS_PER_FRAME:
+            t_start += (n_steps - MAX_STEPS_PER_FRAME) / freq
+            n_steps = MAX_STEPS_PER_FRAME
+        for _ in range(n_steps):
+            if step < start_step:
+                action = idle
+            else:
+                action = pilot.command(menu_input.gamepad, np.asarray(obs["quat"][0]))[None]
+            obs, _, terminated, _, _ = env.step(action)
+            step += 1
+            if terminated:
+                return "finished", float(env.finish_times[0]) - COUNTDOWN
+            if step <= start_step or not reset_held(menu_input.gamepad):
+                reset_step = None
+            elif reset_step is None:
+                reset_step = step + round(RESET_HOLD * freq)
+            elif step >= reset_step:
+                obs = env.reset_to_gates(np.ones(1, dtype=bool))
+                pilot.reset(R.from_quat(np.asarray(obs["quat"][0])).as_euler("xyz")[2])
+                reset_step = None
+
+        env.sync_render()
+        n_passed = int(obs["n_gates_passed"][0])
+        next_gate = int(env.data.gate_sequence[n_passed])
+        screen = pygame.display.get_surface()
+        size = screen.get_size()
+        image = view.render(size, 0, chase, next_gate)
+        screen.blit(pygame.image.frombuffer(image, size, "RGB"), (0, 0))
+        if step >= start_step:  # Before the start, the hints are at the bottom
+            gate_pos = env.sim.mj_data.xpos[view.gate_ids[next_gate]]
+            draw_arrow(screen, np.asarray(obs["pos"][0]), np.asarray(obs["quat"][0]), gate_pos)
+        hud_font = font(size[1] // 16)
+        race_time = max(step - start_step, 0) / freq
+        lap, gate = n_passed // n_gates + 1, n_passed % n_gates + 1
+        status = hud_font.render(
+            f"Lap {lap}/{n_laps}   Gate {gate}/{n_gates}", True, "white", "black"
+        )
+        screen.blit(status, (16, 16))
+        clock_text = hud_font.render(format_time(race_time), True, "white", "black")
+        screen.blit(clock_text, clock_text.get_rect(topright=(size[0] - 16, 16)))
+        center = (size[0] // 2, size[1] // 2)
+        if step < start_step:
+            count = font(size[1] // 3).render(
+                str(math.ceil((start_step - step) / freq)), True, "white"
+            )
+            screen.blit(count, count.get_rect(center=center))
+            hints = [("thrust", "Thrust"), ("yaw", "Yaw"), ("tilt", "Roll and pitch")]
+            hints += [("reset", "Hold to reset"), ("camera", "Camera"), ("quit", "Quit")]
+            draw_hints(screen, hints, menu_input.device)
+        elif race_time < GO_TIME:
+            go = font(size[1] // 3).render("GO!", True, (90, 220, 90))
+            screen.blit(go, go.get_rect(center=center))
+        if reset_step is not None:
+            seconds = (reset_step - step) / freq
+            text = hud_font.render(f"Reset in {seconds:.1f}", True, (255, 140, 0), "black")
+            screen.blit(text, text.get_rect(center=center))
+        pygame.display.flip()
+        clock.tick(settings.framerate)
+
+
+def format_time(seconds: float) -> str:
+    """Format a time in s as minutes, seconds and hundredths, e.g., 1:23.45."""
+    return f"{int(seconds // 60)}:{seconds % 60:05.2f}"
 
 
 def settings_menu(menu_input: MenuInput, settings: Settings) -> bool:
@@ -217,6 +377,7 @@ def menu_screen(
     items: list[str],
     selected: int,
     hints: list[tuple[str, str]],
+    subtitle: str = "",
 ) -> tuple[str | None, int]:
     """Show a menu until the player goes forward or back.
 
@@ -227,6 +388,7 @@ def menu_screen(
         items: The menu items.
         selected: The item selected at first.
         hints: What the actions do. Back only works if it is in the hints.
+        subtitle: A line below the title.
 
     Returns:
         The action "forward" or "back", or None if the window was closed, and the selected item.
@@ -244,6 +406,7 @@ def menu_screen(
         screen = pygame.display.get_surface()
         screen.fill(BACKGROUND)
         draw_title(screen, title)
+        draw_subtitle(screen, subtitle)
         draw_menu(screen, items, selected)
         draw_hints(screen, hints, menu_input.device)
         pygame.display.flip()
