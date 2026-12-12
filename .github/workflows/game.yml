@@ -24,22 +24,15 @@ jobs:
           python-version: "3.13"
       - run: pip install . pygame pyinstaller
       - run: pyinstaller --noconfirm scripts/game.spec
-      # The game has to run for a while without crashing, e.g., on a missing module
-      - name: Smoke test (Linux)
+      # The game has to run for a while without crashing, e.g., on a missing module. Only on Linux,
+      # as GitHub's Windows runners have no OpenGL driver
+      - name: Smoke test
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri
           set +e
           timeout 60 xvfb-run -a dist/DroneRacing/DroneRacing
           test $? -eq 124
-      - name: Smoke test (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $game = Start-Process dist/DroneRacing/DroneRacing.exe -PassThru -RedirectStandardError err.txt
-          Start-Sleep 60
-          if ($game.HasExited) { Get-Content err.txt; exit 1 }
-          Stop-Process $game
       - name: Pack (Linux)
         if: runner.os == 'Linux'
         run: tar -czf ${{ matrix.archive }} -C dist DroneRacing
