@@ -615,3 +615,22 @@ def test_drone_collisions_disable_drones(drone_collisions: bool):
     assert bool(jp.all(data.disabled_drones)) == drone_collisions
     assert bool(jp.any(data.disabled_drones)) == drone_collisions
     env.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("floating", [True, False])
+def test_floating_gate_has_no_stand(floating: bool):
+    """A gate with ``floating = true`` has no stand.
+
+    To be moved upstream.
+    """
+    config = load_config(CONFIG_PATH / "level0.toml")
+    config.env.track.gates[0]["floating"] = floating
+    env = make_env(track=config.env.track)
+    model = env.unwrapped.sim.mj_model
+    stands = [
+        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, f"gate_stand:{i}") != -1
+        for i in range(len(config.env.track.gates))
+    ]
+    assert stands == [not floating] + [True] * (len(stands) - 1)
+    env.close()
