@@ -7,7 +7,10 @@ import json
 import os
 from pathlib import Path
 
-SIM_FREQS = [100, 200, 250, 500, 1000]  # Hz, multiples of the race env's 50 Hz
+# Hz. The sim has to run a whole number of steps per control step, which these lists ensure
+CONTROL_FREQS = [25, 50, 100]
+SIM_FREQS = [100, 200, 500, 1000]
+assert all(sim % control == 0 for sim in SIM_FREQS for control in CONTROL_FREQS)
 FRAMERATES = [30, 60, 90, 120, 144, 240]
 PARTICLES = ["Off", "Low", "High"]
 VOLUMES = list(range(0, 101, 10))  # Percent
@@ -17,6 +20,7 @@ VOLUMES = list(range(0, 101, 10))  # Percent
 class Settings:
     """Gameplay, video and audio settings of the game."""
 
+    control_freq: int = 50  # Hz at which the race reads the gamepads and steps the drones
     sim_freq: int = 500  # Hz of the physics simulation
     fullscreen: bool = False
     resolution: tuple[int, int] = (1280, 720)  # Pixels of the window or the fullscreen mode

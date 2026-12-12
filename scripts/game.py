@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import TYPE_CHECKING
 
 # Gamepad buttons go by their position on an XBOX controller, also on Nintendo controllers, whose
 # A and B are swapped
@@ -32,6 +33,7 @@ from lsy_drone_racing.game.menu import (
     draw_title,
 )
 from lsy_drone_racing.game.settings import (
+    CONTROL_FREQS,
     FRAMERATES,
     PARTICLES,
     SIM_FREQS,
@@ -41,6 +43,9 @@ from lsy_drone_racing.game.settings import (
     save_settings,
     settings_path,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +94,7 @@ def main_menu(menu_input: MenuInput, settings: Settings):
 
 
 def settings_menu(menu_input: MenuInput, settings: Settings) -> bool:
-    """Show the settings menus until the player goes back, and save changed settings.
+    """Show the settings menus until the player goes back.
 
     Returns:
         False if the window was closed, True otherwise.
@@ -108,26 +113,30 @@ def settings_menu(menu_input: MenuInput, settings: Settings) -> bool:
             return False
         if SETTINGS_MENU[selected] == "Audio" and not audio_settings(menu_input, settings):
             return False
-        save_settings(settings, settings_path())
 
 
 def gameplay_settings(menu_input: MenuInput, settings: Settings) -> bool:
-    """Let the player change the gameplay settings.
+    """Let the player change and save the gameplay settings.
 
     Returns:
         False if the window was closed, True otherwise.
     """
-    freqs = [f"{f} Hz" for f in SIM_FREQS]
-    options = [("Sim frequency", freqs, SIM_FREQS.index(settings.sim_freq))]
-    chosen = options_screen(menu_input, settings, "Gameplay", options)
-    if chosen is None:
-        return False
-    settings.sim_freq = SIM_FREQS[chosen[0]]
-    return True
+    control_freqs = [f"{f} Hz" for f in CONTROL_FREQS]
+    sim_freqs = [f"{f} Hz" for f in SIM_FREQS]
+    options = [
+        ("Control frequency", control_freqs, CONTROL_FREQS.index(settings.control_freq)),
+        ("Sim frequency", sim_freqs, SIM_FREQS.index(settings.sim_freq)),
+    ]
+
+    def apply(chosen: list[int]):
+        settings.control_freq = CONTROL_FREQS[chosen[0]]
+        settings.sim_freq = SIM_FREQS[chosen[1]]
+
+    return options_screen(menu_input, settings, "Gameplay", options, apply)
 
 
 def video_settings(menu_input: MenuInput, settings: Settings) -> bool:
-    """Let the player change the video settings, and apply them when they go back.
+    """Let the player change, apply and save the video settings.
 
     Returns:
         False if the window was closed, True otherwise.
@@ -141,19 +150,19 @@ def video_settings(menu_input: MenuInput, settings: Settings) -> bool:
         ("Framerate", [f"{f} fps" for f in FRAMERATES], FRAMERATES.index(settings.framerate)),
         ("Particles", PARTICLES, PARTICLES.index(settings.particles)),
     ]
-    chosen = options_screen(menu_input, settings, "Video", options)
-    if chosen is None:
-        return False
-    settings.fullscreen = chosen[0] == 1
-    settings.resolution = resolutions[chosen[1]]
-    settings.framerate = FRAMERATES[chosen[2]]
-    settings.particles = PARTICLES[chosen[3]]
-    apply_video(settings)
-    return True
+
+    def apply(chosen: list[int]):
+        settings.fullscreen = chosen[0] == 1
+        settings.resolution = resolutions[chosen[1]]
+        settings.framerate = FRAMERATES[chosen[2]]
+        settings.particles = PARTICLES[chosen[3]]
+        apply_video(settings)
+
+    return options_screen(menu_input, settings, "Video", options, apply)
 
 
 def audio_settings(menu_input: MenuInput, settings: Settings) -> bool:
-    """Let the player change the volumes.
+    """Let the player change and save the volumes.
 
     Returns:
         False if the window was closed, True otherwise.
@@ -165,14 +174,14 @@ def audio_settings(menu_input: MenuInput, settings: Settings) -> bool:
         ("Music", percent, VOLUMES.index(settings.music_volume)),
         ("Effects", percent, VOLUMES.index(settings.effects_volume)),
     ]
-    chosen = options_screen(menu_input, settings, "Audio", options)
-    if chosen is None:
-        return False
-    settings.master_volume = VOLUMES[chosen[0]]
-    settings.drone_volume = VOLUMES[chosen[1]]
-    settings.music_volume = VOLUMES[chosen[2]]
-    settings.effects_volume = VOLUMES[chosen[3]]
-    return True
+
+    def apply(chosen: list[int]):
+        settings.master_volume = VOLUMES[chosen[0]]
+        settings.drone_volume = VOLUMES[chosen[1]]
+        settings.music_volume = VOLUMES[chosen[2]]
+        settings.effects_volume = VOLUMES[chosen[3]]
+
+    return options_screen(menu_input, settings, "Audio", options, apply)
 
 
 def apply_video(settings: Settings):
@@ -232,27 +241,34 @@ def menu_screen(
 
 
 def options_screen(
-    menu_input: MenuInput, settings: Settings, title: str, options: list[tuple[str, list[str], int]]
-) -> list[int] | None:
-    """Let the player change options until they go back.
+    menu_input: MenuInput,
+    settings: Settings,
+    title: str,
+    options: list[tuple[str, list[str], int]],
+    apply: Callable[[list[int]], None],
+) -> bool:
+    """Let the player change options, and apply and save them when they confirm.
+
+    Going back drops the changes that the player did not confirm.
 
     Args:
         menu_input: The input of the menus.
         settings: The settings of the game.
         title: The title of the screen.
         options: The name, the possible values and the index of the current value of each option.
+        apply: Applies the index of the chosen value of each option to the settings.
 
     Returns:
-        The index of the chosen value of each option, or None if the window was closed.
+        False if the window was closed, True otherwise.
     """
-    chosen = [index for _, _, index in options]
+    saved = [index for _, _, index in options]
+    chosen = saved.copy()
     selected = 0
-    hints = [("select", "Select"), ("change", "Change"), ("back", "Back")]
     clock = pygame.time.Clock()
     while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                return None
+                return False
             action = menu_input.action(event)
             if action in ("up", "down"):
                 selected = (selected + (1 if action == "down" else -1)) % len(options)
@@ -260,13 +276,21 @@ def options_screen(
                 step = 1 if action == "right" else -1
                 n_values = len(options[selected][1])
                 chosen[selected] = min(max(chosen[selected] + step, 0), n_values - 1)
+            elif action == "forward" and chosen != saved:
+                apply(chosen)
+                save_settings(settings, settings_path())
+                saved = chosen.copy()
             elif action == "back":
-                return chosen
+                return True
+        unsaved = [c != s for c, s in zip(chosen, saved)]
+        hints = [("select", "Select"), ("change", "Change")]
+        hints += [("forward", "Save")] if any(unsaved) else []
+        hints += [("back", "Back")]
         screen = pygame.display.get_surface()
         screen.fill(BACKGROUND)
         draw_title(screen, title)
         rows = [(name, values[i]) for (name, values, _), i in zip(options, chosen)]
-        draw_options(screen, rows, selected)
+        draw_options(screen, rows, selected, unsaved)
         draw_hints(screen, hints, menu_input.device)
         pygame.display.flip()
         clock.tick(settings.framerate)

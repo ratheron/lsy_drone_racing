@@ -36,6 +36,7 @@ BUTTONS = {
 BACKGROUND = (18, 20, 26)
 SELECTED = (255, 140, 0)
 UNSELECTED = (150, 152, 160)
+UNSAVED = (110, 190, 255)
 KEYCAP = (70, 72, 80)
 BUTTON_A = (90, 170, 60)
 BUTTON_B = (210, 50, 40)
@@ -106,8 +107,10 @@ def draw_menu(screen: pygame.Surface, items: list[str], selected: int):
         screen.blit(text, text.get_rect(center=(screen.get_width() // 2, top + i * spacing)))
 
 
-def draw_options(screen: pygame.Surface, options: list[tuple[str, str]], selected: int):
-    """Draw options as their name and value, with the selected one highlighted."""
+def draw_options(
+    screen: pygame.Surface, options: list[tuple[str, str]], selected: int, unsaved: list[bool]
+):
+    """Draw options as their name and value, highlighting the selected one and unsaved values."""
     option_font = font(screen.get_height() // 15)
     spacing = option_font.get_linesize() * 1.4
     top = screen.get_height() * 0.55 - spacing * (len(options) - 1) / 2
@@ -117,7 +120,8 @@ def draw_options(screen: pygame.Surface, options: list[tuple[str, str]], selecte
         y = top + i * spacing
         text = option_font.render(name, True, color)
         screen.blit(text, text.get_rect(midright=(center - option_font.size("  ")[0], y)))
-        text = option_font.render(f"< {value} >" if i == selected else value, True, color)
+        value = f"< {value} >" if i == selected else value
+        text = option_font.render(value, True, UNSAVED if unsaved[i] else color)
         screen.blit(text, text.get_rect(midleft=(center + option_font.size("  ")[0], y)))
 
 

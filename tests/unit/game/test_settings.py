@@ -10,7 +10,12 @@ from lsy_drone_racing.game.settings import Settings, load_settings, save_setting
 def test_settings_round_trip(tmp_path: Path):
     path = tmp_path / "DroneRacing" / "settings.json"
     settings = Settings(
-        sim_freq=1000, fullscreen=True, resolution=(1920, 1080), framerate=144, music_volume=30
+        control_freq=100,
+        sim_freq=1000,
+        fullscreen=True,
+        resolution=(1920, 1080),
+        framerate=144,
+        music_volume=30,
     )
     save_settings(settings, path)
     assert load_settings(path) == settings
