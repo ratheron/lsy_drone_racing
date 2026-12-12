@@ -183,7 +183,7 @@ def test_disabled_drones_out_of_bounds():
     env = make_env()
     env.reset()
     data = env.unwrapped.data
-    # Place the drone well above the z upper limit (2.5). Shape: (n_worlds, n_drones, 3).
+    # Place the drone well above the z upper limit (2.0). Shape: (n_worlds, n_drones, 3).
     pos = env.unwrapped.data.sim_data.states.pos.at[..., 2].set(5.0)
     data = data.replace(
         sim_data=data.sim_data.replace(states=data.sim_data.states.replace(pos=pos))
@@ -519,4 +519,24 @@ def test_stacked_gate_has_no_stand(pos: list[float], yaw: float, has_stand: bool
         for i in range(2)
     ]
     assert stands == [True, has_stand]
+    env.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("y", "disabled"), [(1.4, False), (2.0, True)])
+def test_safety_limits_disable_drones(y: float, disabled: bool):
+    """Drones outside the track's safety limits are disabled, as with real drones.
+
+    To be moved upstream.
+    """
+    env = make_env()
+    env.reset()
+    data = env.unwrapped.data
+    pos = data.sim_data.states.pos.at[...].set(jp.array([0.0, y, 1.0]))  # The arena ends at y=1.5
+    data = data.replace(
+        sim_data=data.sim_data.replace(states=data.sim_data.states.replace(pos=pos))
+    )
+    contact_check_fn = env.unwrapped.build_contact_check_fn()
+    data = _update_disabled_drones(data, contact_check_fn(data))
+    assert bool(jp.all(data.disabled_drones)) == disabled
     env.close()

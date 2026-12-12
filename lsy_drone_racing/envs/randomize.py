@@ -126,7 +126,10 @@ def build_random_track_fn(
     pos_limit_low: Array,
     pos_limit_high: Array,
     *,
-    border_margin: float = 0.5,
+    # To be moved upstream: gate frames reach 0.36m from their center, and level 3 moves gates by
+    # up to 0.15m after the layout, so 0.6m keeps whole gates inside the arena. Larger margins leave
+    # too little room in the arena of level 3 for the exclusion radii
+    border_margin: float = 0.6,
     drone_excl_r: float = 1.0,
     gate_excl_r: float = 1.0,
     obstacle_excl_r: float = 0.8,

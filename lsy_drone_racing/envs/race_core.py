@@ -404,11 +404,14 @@ class RaceCoreEnv:
         disturbances = {mode: rng_spec2fn(spec) for mode, spec in specs.items()}
         specs = {} if randomizations is None else randomizations
         randomizations = {mode: rng_spec2fn(spec) for mode, spec in specs.items()}
+        # To be moved upstream: drones leave the arena at the same limits as with real drones
+        pos_limit_low = track.safety_limits.pos_limit_low
+        pos_limit_high = track.safety_limits.pos_limit_high
         self.settings = EnvSettings.create(
             freq=freq,
             max_episode_steps=max_episode_steps,
-            pos_limit_low=[-3, -3, 0.0],
-            pos_limit_high=[3, 3, 2.5],
+            pos_limit_low=pos_limit_low,
+            pos_limit_high=pos_limit_high,
             camera=sim_config.camera,
             cam_config=sim_config.cam_config[0],
             disturbances=disturbances,
@@ -422,8 +425,8 @@ class RaceCoreEnv:
             contact_masks=contact_masks,
             max_episode_steps=max_episode_steps,
             sensor_range=sensor_range,
-            pos_limit_low=[-3, -3, 0.0],
-            pos_limit_high=[3, 3, 2.5],
+            pos_limit_low=pos_limit_low,
+            pos_limit_high=pos_limit_high,
             nominal_gates_pos=gates.nominal_pos,
             nominal_gates_quat=gates.nominal_quat,
             nominal_obstacles_pos=obstacles.nominal_pos,

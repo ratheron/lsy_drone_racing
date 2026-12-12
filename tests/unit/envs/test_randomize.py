@@ -64,3 +64,8 @@ def test_level3_tracks_are_collision_free():
     assert min_distance_between(gates, obstacles) >= 0.8 - gate_displacement - obstacle_displacement
     assert min_distance_between(drone, gates) >= 1.0 - gate_displacement
     assert min_distance_between(drone, obstacles) >= 1.0 - obstacle_displacement
+    # To be moved upstream: whole gates stay inside the arena, also after the randomization
+    low = np.array(config.env.track.safety_limits.pos_limit_low[:2])
+    high = np.array(config.env.track.safety_limits.pos_limit_high[:2])
+    gate_half_width = 0.36  # Outer frame
+    assert np.all(gates - gate_half_width >= low) and np.all(gates + gate_half_width <= high)
