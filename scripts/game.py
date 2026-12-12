@@ -11,6 +11,7 @@ settings are kept in a file, see `lsy_drone_racing.game.settings`.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import os
@@ -34,6 +35,7 @@ from scipy.spatial.transform import Rotation as R
 from lsy_drone_racing.game.env import TRACKS_DIR, GameEnv
 from lsy_drone_racing.game.menu import (
     BACKGROUND,
+    UNSELECTED,
     MenuInput,
     draw_hints,
     draw_lines,
@@ -84,6 +86,19 @@ IDLE_THRUST = 0.9  # Share of the hover thrust before the start, which spins up 
 MAX_STEPS_PER_FRAME = 5
 SPLIT_TIME = 2.0  # s that the time difference to the best run stays on screen after each gate
 LEADERBOARD_SIZE = 10
+MULTIPLAYER_MENU = ["Local", "LAN", "Online"]
+MAX_PLAYERS = 4  # Local players, each with their own view
+PLAYER_COLORS = {
+    "Red": (230, 25, 75),
+    "Green": (60, 180, 75),
+    "Blue": (0, 130, 200),
+    "Yellow": (255, 225, 25),
+    "Orange": (245, 130, 48),
+    "Purple": (145, 30, 180),
+    "Cyan": (70, 240, 240),
+    "Magenta": (240, 50, 230),
+}
+DRONES = ["Crazyflie 2.1 Brushless"]  # The sim has one drone model for all drones
 SETTINGS_MENU = ["Gameplay", "Video", "Audio"]
 
 
@@ -126,6 +141,9 @@ def main_menu(menu_input: MenuInput, settings: Settings):
         if MAIN_MENU[selected] == "Single player":
             if not time_trial(menu_input, settings):
                 return
+        elif MAIN_MENU[selected] == "Multiplayer":
+            if not multiplayer(menu_input, settings):
+                return
         elif MAIN_MENU[selected] == "Leaderboard":
             if not leaderboard(menu_input, settings):
                 return
@@ -137,6 +155,222 @@ def main_menu(menu_input: MenuInput, settings: Settings):
             title = MAIN_MENU[selected]
             if message_screen(menu_input, settings, title, ["Coming soon"], hints_back) is None:
                 return
+
+
+@dataclasses.dataclass
+class Player:
+    """A player of a race and the devices they fly with."""
+
+    name: str
+    color: tuple[int, int, int]
+    gamepad: int | None  # Instance id of the player's gamepad
+    keyboard: bool  # Whether the player flies with the keyboard
+
+
+def multiplayer(menu_input: MenuInput, settings: Settings) -> bool:
+    """Let the players pick local, LAN or online multiplayer until they go back.
+
+    Returns:
+        False if the window was closed, True otherwise.
+    """
+    selected = 0
+    hints = [("select", "Select"), ("forward", "OK"), ("back", "Back")]
+    while True:
+        action, selected = menu_screen(
+            menu_input, settings, "Multiplayer", MULTIPLAYER_MENU, selected, hints
+        )
+        if action != "forward":
+            return action == "back"
+        if MULTIPLAYER_MENU[selected] == "Local":
+            if not local_multiplayer(menu_input, settings):
+                return False
+        elif (
+            message_screen(
+                menu_input,
+                settings,
+                MULTIPLAYER_MENU[selected],
+                ["Coming soon"],
+                [("back", "Back")],
+            )
+            is None
+        ):
+            return False
+
+
+def local_multiplayer(menu_input: MenuInput, settings: Settings) -> bool:
+    """Let the players set up a race on this computer, each with a gamepad or the keyboard.
+
+    Returns:
+        False if the window was closed, True otherwise.
+    """
+    max_players = min(MAX_PLAYERS, len(menu_input.gamepads) + 1)  # The keyboard is a device too
+    counts = [str(n) for n in range(1, max_players + 1)]
+    chosen = [min(1, max_players - 1)]
+    while True:
+        action, chosen = choice_screen(
+            menu_input, settings, "Local multiplayer", [("Players", counts, chosen[0])]
+        )
+        if action != "forward":
+            return action == "back"
+        action, players = setup_players(menu_input, settings, chosen[0] + 1)
+        if action is None:
+            return False
+        if (
+            action == "forward"
+            and message_screen(menu_input, settings, "Race", ["Coming soon"], [("back", "Back")])
+            is None
+        ):
+            return False
+
+
+def setup_players(
+    menu_input: MenuInput, settings: Settings, n_players: int
+) -> tuple[str | None, list[Player]]:
+    """Let each player join with their gamepad or the keyboard, and pick a color and a drone.
+
+    The screen splits into a view per player. A or Enter joins, left and right pick, A or Enter
+    gets ready, and B or Backspace undoes. The race starts once all players are ready. A device
+    that has not joined goes back with B or Backspace.
+
+    Returns:
+        "forward" and the players once all are ready, "back" if a player went back, or None if the
+        window was closed.
+    """
+    devices: list[int | str | None] = [None] * n_players  # The device of each view
+    colors = [0] * n_players  # Index in PLAYER_COLORS
+    ready = [False] * n_players
+    names = [settings.player_name] + [f"Player {i + 1}" for i in range(1, n_players)]
+    color_names = list(PLAYER_COLORS)
+    clock = pygame.time.Clock()
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None, []
+            result = menu_input.device_action(event)
+            if result is None:
+                continue
+            device, action = result
+            if device not in devices:
+                if action == "back":
+                    return "back", []
+                if action == "forward" and None in devices:
+                    i = devices.index(None)
+                    devices[i] = device
+                    taken = {
+                        colors[j] for j in range(n_players) if devices[j] is not None and j != i
+                    }
+                    colors[i] = next(c for c in range(len(color_names)) if c not in taken)
+                continue
+            i = devices.index(device)
+            if action in ("left", "right") and not ready[i]:
+                taken = {colors[j] for j in range(n_players) if devices[j] is not None and j != i}
+                step = 1 if action == "right" else -1
+                colors[i] = (colors[i] + step) % len(color_names)
+                while colors[i] in taken:  # Each player has their own color
+                    colors[i] = (colors[i] + step) % len(color_names)
+            elif action == "forward":
+                ready[i] = True
+            elif action == "back" and ready[i]:
+                ready[i] = False
+            elif action == "back":
+                devices[i] = None
+        if all(ready):
+            players = [
+                Player(
+                    names[i],
+                    PLAYER_COLORS[color_names[colors[i]]],
+                    None if devices[i] == "keyboard" else devices[i],
+                    devices[i] == "keyboard",
+                )
+                for i in range(n_players)
+            ]
+            return "forward", players
+        screen = pygame.display.get_surface()
+        screen.fill(BACKGROUND)
+        for i, panel in enumerate(split(screen, n_players)):
+            device = devices[i]
+            color = PLAYER_COLORS[color_names[colors[i]]]
+            pygame.draw.rect(
+                panel, color if device is not None else UNSELECTED, panel.get_rect(), 4
+            )
+            size = panel.get_height()
+            name = font(size // 8).render(names[i], True, "white")
+            panel.blit(name, name.get_rect(midtop=(panel.get_width() // 2, size // 12)))
+            if device is None:
+                draw_lines(panel, ["Press A or Enter to join"])
+                continue
+            if ready[i]:
+                draw_lines(panel, ["Ready!"], highlight=0)
+                hints = [("back", "Not ready")]
+            else:
+                draw_options(
+                    panel,
+                    [("Color", f"< {color_names[colors[i]]} >"), ("Drone", DRONES[0])],
+                    0,
+                    [False, False],
+                )
+                pygame.draw.circle(
+                    panel, color, (panel.get_width() // 2, size * 3 // 10), size // 14
+                )
+                hints = [("change", "Color"), ("forward", "Ready"), ("back", "Leave")]
+            draw_hints(panel, hints, "keyboard" if device == "keyboard" else "gamepad")
+        pygame.display.flip()
+        clock.tick(settings.framerate)
+
+
+def split(screen: pygame.Surface, n: int) -> list[pygame.Surface]:
+    """Split the screen into n views, stacked so that they stay wide, e.g., 2 above each other."""
+    rows = math.ceil(math.sqrt(n))
+    cols = math.ceil(n / rows)
+    width, height = screen.get_width() // cols, screen.get_height() // rows
+    return [
+        screen.subsurface(((i % cols) * width, (i // cols) * height, width, height))
+        for i in range(n)
+    ]
+
+
+def choice_screen(
+    menu_input: MenuInput, settings: Settings, title: str, options: list[tuple[str, list[str], int]]
+) -> tuple[str | None, list[int]]:
+    """Let the player choose options until they go forward or back.
+
+    Args:
+        menu_input: The input of the menus.
+        settings: The settings of the game.
+        title: The title of the screen.
+        options: The name, the possible values and the index of the current value of each option.
+
+    Returns:
+        The action "forward" or "back", or None if the window was closed, and the index of the
+        chosen value of each option.
+    """
+    chosen = [index for _, _, index in options]
+    selected = 0
+    hints = [("select", "Select"), ("change", "Change"), ("forward", "Continue"), ("back", "Back")]
+    clock = pygame.time.Clock()
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None, chosen
+            action = menu_input.action(event)
+            if action in ("up", "down"):
+                selected = (selected + (1 if action == "down" else -1)) % len(options)
+            elif action in ("left", "right"):
+                step = 1 if action == "right" else -1
+                chosen[selected] = min(
+                    max(chosen[selected] + step, 0), len(options[selected][1]) - 1
+                )
+            elif action in ("forward", "back"):
+                return action, chosen
+        screen = pygame.display.get_surface()
+        screen.fill(BACKGROUND)
+        draw_title(screen, title)
+        rows = [(name, values[i]) for (name, values, _), i in zip(options, chosen)]
+        rows[selected] = (rows[selected][0], f"< {rows[selected][1]} >")
+        draw_options(screen, rows, selected, [False] * len(rows))
+        draw_hints(screen, hints, menu_input.device)
+        pygame.display.flip()
+        clock.tick(settings.framerate)
 
 
 def leaderboard(menu_input: MenuInput, settings: Settings) -> bool:

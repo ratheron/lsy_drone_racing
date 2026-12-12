@@ -48,45 +48,60 @@ BUTTON_Y = (230, 180, 30)
 
 
 class MenuInput:
-    """Turn the events of the keyboard and the first gamepad into menu actions."""
+    """Turn the events of the keyboard and the gamepads into actions.
+
+    Menus take the actions of the keyboard and the first gamepad, see `action`. Screens on which
+    each player uses their own device, e.g., a split screen, take the actions of every device, see
+    `device_action`.
+    """
 
     def __init__(self):
-        """Open the first gamepad, if there is one."""
+        """Open the connected gamepads."""
         sdl_controller.init()
-        self.gamepad = None
-        self.device = "keyboard"  # The device whose hints to show
-        self._open_gamepad()
-        if self.gamepad is not None:
-            self.device = "gamepad"
+        self.gamepads: dict[int, sdl_controller.Controller] = {}  # By instance id, first first
+        for index in range(pygame.joystick.get_count()):
+            self._open(index)
+        self.device = "gamepad" if self.gamepads else "keyboard"  # The device whose hints to show
+
+    @property
+    def gamepad(self) -> sdl_controller.Controller | None:
+        """The first connected gamepad, which controls the menus, or None."""
+        return next(iter(self.gamepads.values()), None)
 
     def action(self, event: pygame.event.Event) -> str | None:
-        """Return the action of an event, e.g., "up", see KEYS and BUTTONS, or None."""
-        if event.type == pygame.KEYDOWN and event.key in KEYS:
-            self.device = "keyboard"
-            return KEYS[event.key]
-        if event.type in (pygame.CONTROLLERDEVICEADDED, pygame.CONTROLLERDEVICEREMOVED):
-            self._open_gamepad()  # Gamepad indices change when gamepads come and go
+        """Return the action of the keyboard or the first gamepad, see KEYS and BUTTONS, or None."""
+        result = self.device_action(event)
+        if result is None or result[0] not in ("keyboard", next(iter(self.gamepads), None)):
             return None
-        if event.type == pygame.CONTROLLERBUTTONDOWN and event.button in BUTTONS:
-            gamepad = self.gamepad
-            if gamepad is not None and event.instance_id == gamepad.as_joystick().get_instance_id():
-                self.device = "gamepad"
-                return BUTTONS[event.button]
+        self.device = "keyboard" if result[0] == "keyboard" else "gamepad"
+        return result[1]
+
+    def device_action(self, event: pygame.event.Event) -> tuple[int | str, str] | None:
+        """Return the device of an event and its action, or None for events without action.
+
+        Devices are "keyboard" or the instance id of a gamepad. Keeps track of gamepads that come
+        and go.
+        """
+        if event.type == pygame.KEYDOWN and event.key in KEYS:
+            return "keyboard", KEYS[event.key]
+        if event.type == pygame.CONTROLLERDEVICEADDED:
+            self._open(event.device_index)
+        elif event.type == pygame.CONTROLLERDEVICEREMOVED and event.instance_id in self.gamepads:
+            self.gamepads.pop(event.instance_id).quit()
+        elif event.type == pygame.CONTROLLERBUTTONDOWN and event.button in BUTTONS:
+            if event.instance_id in self.gamepads:
+                return event.instance_id, BUTTONS[event.button]
         return None
 
-    def _open_gamepad(self):
-        if self.gamepad is not None:
-            self.gamepad.quit()
-            self.gamepad = None
-        if pygame.joystick.get_count() == 0:
-            self.device = "keyboard"
+    def _open(self, index: int):
+        """Open the gamepad with the given index, unless it is open already."""
+        joystick = pygame.joystick.Joystick(index)
+        if joystick.get_instance_id() in self.gamepads:
             return
-        if not sdl_controller.is_controller(0):
-            name = pygame.joystick.Joystick(0).get_name()
-            logger.warning(f"SDL does not know the layout of gamepad {name}, use the keyboard")
-            self.device = "keyboard"
+        if not sdl_controller.is_controller(index):
+            logger.warning(f"SDL does not know the layout of gamepad {joystick.get_name()}")
             return
-        self.gamepad = sdl_controller.Controller(0)
+        self.gamepads[joystick.get_instance_id()] = sdl_controller.Controller(index)
 
 
 @functools.cache
