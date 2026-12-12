@@ -1,4 +1,4 @@
-"""Attitude commands from the first gamepad and the keyboard, which both fly the same drone.
+"""Attitude commands from a gamepad, the keyboard, or both together.
 
 Gamepad: the triggers or the left stick up and down change the thrust, the left stick sideways
 yaws, and the right stick rolls and pitches. Keyboard: W and S change the thrust, A and D yaw, and
@@ -42,19 +42,20 @@ class Pilot:
         self.roll, self.pitch, self.yaw = 0.0, 0.0, yaw
 
     def command(
-        self, gamepad: pygame._sdl2.controller.Controller | None, quat: np.ndarray
+        self, gamepad: pygame._sdl2.controller.Controller | None, quat: np.ndarray, keyboard: bool
     ) -> np.ndarray:
         """Return the next attitude command.
 
         Args:
-            gamepad: The first gamepad, or None to fly with the keyboard alone.
+            gamepad: The player's gamepad, or None.
             quat: The orientation of the drone as scalar-last quaternion.
+            keyboard: Whether the player flies with the keyboard.
         """
         keys = pygame.key.get_pressed()
-        roll = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
-        pitch = keys[pygame.K_UP] - keys[pygame.K_DOWN]
-        yaw = keys[pygame.K_a] - keys[pygame.K_d]
-        lift = keys[pygame.K_w] - keys[pygame.K_s]
+        roll = (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * keyboard
+        pitch = (keys[pygame.K_UP] - keys[pygame.K_DOWN]) * keyboard
+        yaw = (keys[pygame.K_a] - keys[pygame.K_d]) * keyboard
+        lift = (keys[pygame.K_w] - keys[pygame.K_s]) * keyboard
         if gamepad is not None:
             roll += _axis(gamepad, pygame.CONTROLLER_AXIS_RIGHTX)
             pitch -= _axis(gamepad, pygame.CONTROLLER_AXIS_RIGHTY)
@@ -79,8 +80,8 @@ def _axis(gamepad: pygame._sdl2.controller.Controller, axis: int) -> float:
     return 0.0 if abs(value) < DEADZONE else value
 
 
-def reset_held(gamepad: pygame._sdl2.controller.Controller | None) -> bool:
-    """Return whether the player holds A on the first gamepad or R on the keyboard to reset."""
-    if pygame.key.get_pressed()[pygame.K_r]:
+def reset_held(gamepad: pygame._sdl2.controller.Controller | None, keyboard: bool) -> bool:
+    """Return whether the player holds A on their gamepad or R on the keyboard to reset."""
+    if keyboard and pygame.key.get_pressed()[pygame.K_r]:
         return True
     return gamepad is not None and bool(gamepad.get_button(pygame.CONTROLLER_BUTTON_A))

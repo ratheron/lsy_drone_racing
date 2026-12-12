@@ -38,6 +38,18 @@ class RaceView:
         self.ghost_bodies = np.flatnonzero(model.body_rootid == root)
         self.renderer = None
 
+    def color_drones(self, colors: list[tuple[int, int, int]]):
+        """Color the propellers and prop guards of each drone, e.g., in the color of its player."""
+        model = self.env.sim.mj_model
+        for geom in range(model.ngeom):
+            body = model.body(model.geom_bodyid[geom]).name
+            is_mesh = model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_MESH
+            mesh = model.mesh(model.geom_dataid[geom]).name if is_mesh else ""
+            if body.startswith("prop") or mesh.startswith("prop-guards"):
+                drone = int(body.rsplit(":", 1)[1])
+                model.geom_matid[geom] = -1
+                model.geom_rgba[geom] = [*(np.array(colors[drone]) / 255), 1.0]
+
     def render(
         self,
         size: tuple[int, int],
