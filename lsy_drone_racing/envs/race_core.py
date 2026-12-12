@@ -91,6 +91,7 @@ class EnvData:
         obstacle_mj_ids: MuJoCo IDs for the obstacles
         max_episode_steps: Maximum number of steps per episode
         sensor_range: Range at which drones can detect gates and obstacles
+        gate_size: Width and height of the gate opening that counts as a gate pass
         gate_sequence: 0-based gate IDs describing the configured gate order
         gate_sequence_direction: Signed passing directions for each gate-order entry. ``1``
             indicates the positive passing direction, ``-1`` the reverse direction.
@@ -124,6 +125,7 @@ class EnvData:
     pos_limit_high: Array
     max_episode_steps: Array
     sensor_range: Array
+    gate_size: Array  # To be moved upstream
 
     @staticmethod
     def create(
@@ -132,6 +134,7 @@ class EnvData:
         contact_masks: Array,
         max_episode_steps: int,
         sensor_range: float,
+        gate_size: tuple[float, float],
         pos_limit_low: Array,
         pos_limit_high: Array,
         nominal_gates_pos: Array,
@@ -177,6 +180,7 @@ class EnvData:
             gate_sequence_direction=jp.array(gate_sequence_direction, dtype=int, device=device),
             sim_data=sim_data,
             sensor_range=jp.array([sensor_range], dtype=jp.float32, device=device),
+            gate_size=jp.array(gate_size, dtype=jp.float32, device=device),
         )
 
 
@@ -425,6 +429,9 @@ class RaceCoreEnv:
             contact_masks=contact_masks,
             max_episode_steps=max_episode_steps,
             sensor_range=sensor_range,
+            # To be moved upstream: the gate_scale of the track scales the gates, see
+            # _load_track_into_sim, and so the opening that counts as a pass
+            gate_size=(0.45 * track.get("gate_scale", 1.0), 0.45 * track.get("gate_scale", 1.0)),
             pos_limit_low=pos_limit_low,
             pos_limit_high=pos_limit_high,
             nominal_gates_pos=gates.nominal_pos,
@@ -680,6 +687,12 @@ class RaceCoreEnv:
     def _load_track_into_sim(self, track: ConfigDict):
         """Load the track into the simulation."""
         gate_spec = mujoco.MjSpec.from_file(str(self.gate_spec_path))
+        # To be moved upstream: tracks can scale the gates, e.g., for larger tracks
+        gate_scale = track.get("gate_scale", 1.0)
+        for geom in gate_spec.geoms:
+            geom.pos = geom.pos * gate_scale
+            geom.size = geom.size * gate_scale
+            geom.fromto = geom.fromto * gate_scale  # Unused fromto is NaN and stays unused
         obstacle_spec = mujoco.MjSpec.from_file(str(self.obstacle_spec_path))
         frame = self.sim.spec.worldbody.add_frame()
         n_gates, n_obstacles = len(track.gates), len(track.obstacles)
@@ -821,7 +834,9 @@ def _update_target_gates(data: EnvData) -> EnvData:
     reverse = data.gate_sequence_direction[data.n_gates_passed] < 0
     gate_pos = gates_pos[jp.arange(gates_pos.shape[0])[:, None], gate_ids]
     gate_quat = gates_quat[jp.arange(gates_quat.shape[0])[:, None], gate_ids]
-    passed = gate_passed(drone_pos, data.last_drone_pos, gate_pos, gate_quat, reverse, (0.45, 0.45))
+    passed = gate_passed(
+        drone_pos, data.last_drone_pos, gate_pos, gate_quat, reverse, data.gate_size
+    )
     # Advance the gate-order progress by one if drones have passed the current waypoint.
     n_gates_passed = data.n_gates_passed + (passed & ~data.disabled_drones)
     return data.replace(n_gates_passed=n_gates_passed, last_drone_pos=data.sim_data.states.pos)

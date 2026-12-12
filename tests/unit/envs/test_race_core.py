@@ -540,3 +540,47 @@ def test_safety_limits_disable_drones(y: float, disabled: bool):
     data = _update_disabled_drones(data, contact_check_fn(data))
     assert bool(jp.all(data.disabled_drones)) == disabled
     env.close()
+
+
+@pytest.mark.unit
+def test_gate_scale_scales_gate_geometry():
+    """``gate_scale`` scales the size and offset of every gate geometry.
+
+    To be moved upstream.
+    """
+    config = load_config(CONFIG_PATH / "level0.toml")
+    env = make_env(track=config.env.track)
+    model = env.unwrapped.sim.mj_model
+    size, pos = model.geom("col_top:0").size.copy(), model.geom("col_top:0").pos.copy()
+    env.close()
+    config.env.track.gate_scale = 2.0
+    env = make_env(track=config.env.track)
+    model = env.unwrapped.sim.mj_model
+    assert np.allclose(model.geom("col_top:0").size, 2 * size)
+    assert np.allclose(model.geom("col_top:0").pos, 2 * pos)
+    env.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("gate_scale", "passed"), [(1.0, False), (2.0, True)])
+def test_gate_scale_scales_gate_pass(gate_scale: float, passed: bool):
+    """A crossing 0.35m off the gate center only counts as a pass for scaled gates.
+
+    To be moved upstream.
+    """
+    config = load_config(CONFIG_PATH / "level0.toml")
+    config.env.track.gate_scale = gate_scale
+    env = make_env(track=config.env.track)
+    env.reset()
+    data = env.unwrapped.data
+    gate_pos = np.asarray(data.gates_pos[0, 0])
+    gate_rot = R.from_quat(np.asarray(data.gates_quat[0, 0]))
+    behind = gate_pos + gate_rot.apply([-0.05, 0.35, 0.0])
+    front = gate_pos + gate_rot.apply([0.05, 0.35, 0.0])
+    new_last = data.last_drone_pos.at[0, 0, :].set(jp.asarray(behind))
+    new_pos = data.sim_data.states.pos.at[0, 0, :].set(jp.asarray(front))
+    new_sim_data = data.sim_data.replace(states=data.sim_data.states.replace(pos=new_pos))
+    data = data.replace(last_drone_pos=new_last, sim_data=new_sim_data)
+    new_data = _update_target_gates(data)
+    assert int(np.asarray(new_data.n_gates_passed[0, 0])) == int(passed)
+    env.close()
