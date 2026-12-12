@@ -180,8 +180,11 @@ def race(
             drone = leader if finished else i  # Players who finished watch the race
             n_passed = int(obs["n_gates_passed"][drone])
             next_gate = int(gate_sequence[min(n_passed, len(gate_sequence) - 1)])
+            after = n_passed + 1
+            after_gate = int(gate_sequence[after]) if after < len(gate_sequence) else None
             pose = ghost.pose(race_time) if ghost is not None and i == 0 else None
-            image = view.render(panel.get_size(), drone, chase[i] or finished, next_gate, pose)
+            chased = chase[i] or finished
+            image = view.render(panel.get_size(), drone, chased, next_gate, after_gate, pose)
             panel.blit(pygame.image.frombuffer(image, panel.get_size(), "RGB"), (0, 0))
             width, height = panel.get_size()
             small, big = font(height // 16), font(height // 3)

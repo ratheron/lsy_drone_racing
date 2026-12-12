@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from lsy_drone_racing.game.env import GameEnv
 
 HIGHLIGHT_RGBA = np.array([1.0, 0.5, 0.0, 0.4], dtype=np.float32)  # Next gate's opening
+GATE_OPENING = 0.4  # m between the boards of gates at gate scale 1
+GATE_ARROW_RGBA = np.array([1.0, 1.0, 1.0, 1.0], dtype=np.float32)
 GHOST_RGBA = np.array([0.75, 0.9, 1.0, 0.35], dtype=np.float32)
 GHOST_FADE = (0.2, 0.7)  # m from the camera where the ghost starts to show and where it fully shows
 ARROW_COLOR = (255, 140, 0)
@@ -21,6 +23,8 @@ ARROW_COLOR = (255, 140, 0)
 
 class RaceView:
     """Renders the race from a drone's camera or from behind it, with its next gate highlighted.
+
+    An arrow in the highlighted gate points to the gate after it.
 
     A ghost, i.e., a see-through copy of the first drone, can fly along, e.g., a recorded run.
     """
@@ -31,8 +35,10 @@ class RaceView:
         model = env.sim.mj_model
         self.gate_ids = [model.body(f"gate:{i}").id for i in range(len(env.track.gates))]
         self.drone_ids = [model.body(f"drone:{i}").id for i in range(env.sim.n_drones)]
-        gate_size = np.asarray(env.data.gate_size)
-        self.highlight_size = np.array([0.005, gate_size[0] / 2, gate_size[1] / 2])
+        # The gate check counts a larger opening, whose highlight would overlap the boards
+        opening = GATE_OPENING * env.track.get("gate_scale", 1.0)
+        self.highlight_size = np.array([0.005, opening / 2, opening / 2])
+        self.arrow_length = 0.75 * opening
         # The bodies of the first drone, e.g., its frame and propellers, which the ghost copies
         root = model.body_rootid[self.drone_ids[0]]
         self.ghost_bodies = np.flatnonzero(model.body_rootid == root)
@@ -56,6 +62,7 @@ class RaceView:
         drone: int,
         chase: bool,
         next_gate: int,
+        after_gate: int | None,
         ghost: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> np.ndarray:
         """Render the current state of the race. Call `GameEnv.sync_render` before.
@@ -65,6 +72,7 @@ class RaceView:
             drone: The drone whose camera to render from.
             chase: Render from behind the drone instead of from its camera.
             next_gate: The gate to highlight.
+            after_gate: The gate after the next one, to which the arrow points, or None.
             ghost: The position and scalar-last orientation quaternion of the ghost, or None.
 
         Returns:
@@ -85,6 +93,16 @@ class RaceView:
             mujoco.mjv_initGeom(
                 geom, box, self.highlight_size, data.xpos[gate], data.xmat[gate], HIGHLIGHT_RGBA
             )
+            scene.ngeom += 1
+        if after_gate is not None and scene.ngeom < scene.maxgeom:
+            center = data.xpos[self.gate_ids[next_gate]]
+            direction = data.xpos[self.gate_ids[after_gate]] - center
+            half = self.arrow_length / 2 * direction / np.linalg.norm(direction)
+            geom = scene.geoms[scene.ngeom]
+            arrow = mujoco.mjtGeom.mjGEOM_ARROW
+            mujoco.mjv_initGeom(geom, arrow, np.zeros(3), np.zeros(3), np.zeros(9), GATE_ARROW_RGBA)
+            mujoco.mjv_connector(geom, arrow, self.arrow_length / 12, center - half, center + half)
+            geom.emission = 0.6
             scene.ngeom += 1
         if ghost is not None:
             self._add_ghost(*ghost)

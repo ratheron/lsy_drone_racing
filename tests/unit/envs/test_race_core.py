@@ -587,6 +587,54 @@ def test_gate_scale_scales_gate_pass(gate_scale: float, passed: bool):
 
 
 @pytest.mark.unit
+def test_gate_scale_keeps_decal_size():
+    """On scaled gates, the logos keep their size, and the checkers their size in the corners.
+
+    To be moved upstream.
+    """
+    config = load_config(CONFIG_PATH / "level0.toml")
+    textures = []
+    for gate_scale in (1.0, 2.0):
+        config.env.track.gate_scale = gate_scale
+        env = make_env(track=config.env.track)
+        model = env.unwrapped.sim.mj_model
+        tex = model.texture("gate_texture_top:0").id
+        shape = (model.tex_height[tex], model.tex_width[tex], model.tex_nchannel[tex])
+        pixels = model.tex_data[model.tex_adr[tex] : model.tex_adr[tex] + np.prod(shape)]
+        textures.append(pixels.reshape(shape))
+        env.close()
+    unscaled, scaled = textures
+    background = unscaled[0, 0]
+    square = unscaled.shape[1] / 30  # Pixels of a 2cm checker at gate scale 1
+    # The scaled texture covers twice the length, so checkers lie at half the pixels from the corner
+    checker = unscaled[int(1.5 * square), int(1.5 * square)]
+    assert not np.array_equal(checker, background)
+    assert np.array_equal(scaled[int(0.75 * square), int(0.75 * square)], checker)
+    assert np.array_equal(scaled[int(0.75 * square), int(0.25 * square)], background)
+    middle = slice(unscaled.shape[1] // 3, 2 * unscaled.shape[1] // 3)  # The logo
+    logos = [np.flatnonzero(np.any(t[:, middle] != background, axis=(0, 2))) for t in textures]
+    widths = [np.ptp(logo) for logo in logos]
+    assert widths[1] == pytest.approx(widths[0] / 2, abs=2)
+
+
+@pytest.mark.unit
+def test_gates_passed_in_reverse_show_their_exit_in_front():
+    """Drones leave gates through their white exit, which is the front of gates passed in reverse.
+
+    To be moved upstream.
+    """
+    config = load_config(CONFIG_PATH / "level0.toml")
+    config.env.track.gate_order = [1, -2, 3, 4, 2, -2]  # Gate 2 is passed in reverse more often
+    env = make_env(track=config.env.track)
+    model = env.unwrapped.sim.mj_model
+    assert model.geom("back_top:0").matid == model.material("gate_exit_mat_top:0").id
+    assert model.geom("front_top:0").matid == model.material("gate_mat_top:0").id
+    assert model.geom("front_top:1").matid == model.material("gate_exit_mat_top:1").id
+    assert model.geom("back_top:1").matid == model.material("gate_mat_top:1").id
+    env.close()
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("drone_collisions", [True, False])
 def test_drone_collisions_disable_drones(drone_collisions: bool):
     """Overlapping drones are only disabled if drone collisions are enabled.

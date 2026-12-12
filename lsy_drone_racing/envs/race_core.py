@@ -63,6 +63,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# To be moved upstream: the logos on the textures of the gate boards, as pixel boxes (left, top,
+# right, bottom). On gates that tracks scale up, they keep their size in the middle of their board
+GATE_LOGOS = {
+    "top": (826, 68, 1215, 274),
+    "bottom": (826, 67, 1215, 273),
+    "left": (34, 290, 308, 1076),
+    "right": (33, 290, 307, 1076),
+}
+# To be moved upstream: the checkers in each corner of the gates, as the columns of their 2cm
+# squares in each row, counted from the outer corner along the top or bottom board. On gates that
+# tracks scale up, they keep their size in the corners. At gate scale 1, the last row lies on the
+# side board
+GATE_CHECKERS = {1: (1, 3, 5), 2: (2, 4, 6), 3: (1, 3, 5, 7), 4: (2,), 5: (3,)}
+
 
 # region EnvData / Settings
 
@@ -696,11 +710,13 @@ class RaceCoreEnv:
             geom.pos = geom.pos * gate_scale
             geom.size = geom.size * gate_scale
             geom.fromto = geom.fromto * gate_scale  # Unused fromto is NaN and stays unused
+        gate_textures = _shrink_decals(self.gate_spec_path, gate_scale) if gate_scale > 1.0 else {}
         obstacle_spec = mujoco.MjSpec.from_file(str(self.obstacle_spec_path))
         frame = self.sim.spec.worldbody.add_frame()
         n_gates, n_obstacles = len(track.gates), len(track.obstacles)
         gates_pos = np.array([g["pos"] for g in track.gates])
         gates_yaw = np.array([g["rpy"][2] for g in track.gates])
+        gate_sequence, gate_directions = load_gate_order(track, n_gates)
         for i in range(n_gates):
             gate_body = gate_spec.body("gate")
             if gate_body is None:
@@ -710,6 +726,18 @@ class RaceCoreEnv:
             # Convert from scipy order to MuJoCo order
             gate.quat = R.from_euler("xyz", track.gates[i]["rpy"]).as_quat(scalar_first=True)
             gate.mocap = True  # Make mocap to modify the position of static bodies during sim
+            for name, image in gate_textures.items():  # Attaching drops the pixels set in code
+                texture = self.sim.spec.texture(f"{name}:{i}")
+                texture.file, texture.cubefiles = "", []
+                texture.height, texture.width, texture.nchannel = image.shape
+                texture.data = image.tobytes()
+            # To be moved upstream: drones leave gates through the white exit, which is the front
+            # of gates passed in reverse. Gates passed both ways take the more frequent way
+            if gate_directions[gate_sequence == i].sum() < 0:
+                for side in ("top", "bottom", "left", "right"):
+                    front = self.sim.spec.geom(f"front_{side}:{i}")
+                    back = self.sim.spec.geom(f"back_{side}:{i}")
+                    front.material, back.material = back.material, front.material
             if track.gates[i].get("floating", False):  # To be moved upstream: gates without a stand
                 self.sim.spec.delete(self.sim.spec.geom(f"gate_stand:{i}"))
                 continue
@@ -853,6 +881,46 @@ def _mark_drones_for_reset(data: EnvData) -> EnvData:
     truncated = data.steps >= data.max_episode_steps
     marked_for_reset = jp.all(data.disabled_drones | truncated[..., None], axis=-1)
     return data.replace(marked_for_reset=marked_for_reset)
+
+
+def _shrink_decals(gate_spec_path: Path, scale: float) -> dict[str, NDArray]:
+    """Return the gate textures with their logos and checkers shrunk by the gate scale, by name.
+
+    To be moved upstream: logos and checkers that keep their size in m show players how large a gate
+    is, see GATE_LOGOS and GATE_CHECKERS.
+    """
+    model = mujoco.MjModel.from_xml_path(str(gate_spec_path))  # Compiled specs attach no pixels
+    textures = {}
+    for side, logo in GATE_LOGOS.items():
+        for name in (f"gate_texture_{side}", f"gate_exit_texture_{side}"):
+            tex = model.texture(name).id
+            h, w, c = model.tex_height[tex], model.tex_width[tex], model.tex_nchannel[tex]
+            pixels = model.tex_data[model.tex_adr[tex] : model.tex_adr[tex] + h * w * c]
+            pixels = pixels.reshape(h, w, c)
+            image = np.empty_like(pixels)
+            image[:] = pixels[0, 0]  # The background of the board
+            center = np.array([w, h]) / 2
+            low = np.ceil(center + (np.array(logo[:2]) - center) / scale).astype(int)
+            high = np.floor(center + (np.array(logo[2:]) - center) / scale).astype(int)
+            # Each pixel of the shrunk logo shows the pixel of the logo at its center
+            x = (center[0] + (np.arange(low[0], high[0]) + 0.5 - center[0]) * scale).astype(int)
+            y = (center[1] + (np.arange(low[1], high[1]) + 0.5 - center[1]) * scale).astype(int)
+            image[low[1] : high[1], low[0] : high[0]] = pixels[np.ix_(y, x)]
+            if side in ("top", "bottom"):  # The corners lie on these boards
+                square = w / 30  # Pixels of a 2cm square at gate scale 1, as the boards are 0.6m
+                first = int(1.5 * square) if side == "top" else int(h - 1.5 * square)
+                mark = pixels[first, int(1.5 * square)]  # The color of the checkers
+                size = square / scale
+                for row, cols in GATE_CHECKERS.items():
+                    y0, y1 = row * size, (row + 1) * size
+                    if side == "bottom":  # Its outer edge is the bottom of the texture
+                        y0, y1 = h - y1, h - y0
+                    rows = slice(max(round(y0), 0), round(y1))
+                    for col in cols:
+                        for x0 in (col * size, w - (col + 1) * size):  # Left and right corner
+                            image[rows, round(x0) : round(x0 + size)] = mark
+            textures[name] = image
+    return textures
 
 
 def _load_contact_masks(sim: Sim, drone_collisions: bool) -> Array:
