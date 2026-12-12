@@ -247,9 +247,10 @@ def build_action_space(
         params = load_dynamics_params(dynamics, drone)
         total_thrust_min = params["thrust_min"] * 4
         total_thrust_max = params["thrust_max"] * 4
+        # To be moved upstream: the yaw covers all headings, so drones can turn all the way around
         return spaces.Box(
-            np.array([-np.pi / 2, -np.pi / 2, -np.pi / 2, total_thrust_min], dtype=np.float32),
-            np.array([np.pi / 2, np.pi / 2, np.pi / 2, total_thrust_max], dtype=np.float32),
+            np.array([-np.pi / 2, -np.pi / 2, -np.pi, total_thrust_min], dtype=np.float32),
+            np.array([np.pi / 2, np.pi / 2, np.pi, total_thrust_max], dtype=np.float32),
         )
     raise ValueError(f"Invalid control mode: {control_mode}")
 

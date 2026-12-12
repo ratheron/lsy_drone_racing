@@ -634,3 +634,17 @@ def test_floating_gate_has_no_stand(floating: bool):
     ]
     assert stands == [not floating] + [True] * (len(stands) - 1)
     env.close()
+
+
+@pytest.mark.unit
+def test_attitude_action_does_not_clip_yaw():
+    """Attitude commands with a yaw beyond 90 degrees reach the drone's attitude controller.
+
+    To be moved upstream.
+    """
+    env = make_env(control_mode="attitude", disturbances=None)
+    env.reset()
+    action = jp.array([[[0.0, 0.0, 2.5, 0.3]]])
+    data = env.unwrapped.build_apply_action_fn()(action, env.unwrapped.data)
+    assert np.isclose(float(data.sim_data.controls.attitude.staged_cmd[0, 0, 2]), 2.5)
+    env.close()
