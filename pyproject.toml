@@ -53,7 +53,7 @@ gamepad = ["pygame"]
 find = {}
 
 [tool.setuptools.package-data]
-lsy_drone_racing = ["envs/assets/*.xml", "envs/assets/*.png"]
+lsy_drone_racing = ["envs/assets/*.xml", "envs/assets/*.png", "game/tracks/*.toml"]
 
 [tool.pytest.ini_options]
 markers = ["unit", "integration", "deploy_itl"]

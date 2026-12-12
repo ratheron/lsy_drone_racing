@@ -1,0 +1,79 @@
+# Figure 8 with a reverse split-S at its right tip, raced for 3 laps. Same format as [env.track] in
+# the configs in config/. Positions in m, angles in rad, heights from the ground to the gate center.
+randomize = false
+gate_scale = 2.0  # Gates are 1.44m wide (outer frame) with a 0.8m wide opening
+
+# Signed gate numbers: `1` is gate ID 0 passed forward, `-1` the same gate in reverse. Gates 2 and 3
+# are stacked into the split-S: in through the lower gate, turn around above it and back out through
+# the upper gate in reverse.
+gate_order = [
+    1, 2, -3, 4, 5, 6, 7, 8,
+    1, 2, -3, 4, 5, 6, 7, 8,
+    1, 2, -3, 4, 5, 6, 7, 8,
+]
+
+# Right lobe of the 8, entered from the low diagonal through the center
+[[gates]]
+pos = [2.6, -1.3, 1.0]
+rpy = [0.0, 0.0, 0.0]
+# Reverse split-S at the right tip. The upper gate sits on the lower gate's stand
+[[gates]]
+pos = [5.5, 0.0, 1.0]
+rpy = [0.0, 0.0, 0.0]
+[[gates]]
+pos = [5.5, 0.0, 2.46]
+rpy = [0.0, 0.0, 0.0]
+[[gates]]
+pos = [2.6, 1.3, 2.2]
+rpy = [0.0, 0.0, 3.14]
+# Left lobe, entered from the high diagonal through the center
+[[gates]]
+pos = [-2.6, -1.3, 1.8]
+rpy = [0.0, 0.0, -2.93]
+[[gates]]
+pos = [-5.0, -1.2, 1.4]
+rpy = [0.0, 0.0, 2.34]
+[[gates]]
+pos = [-5.0, 1.2, 1.0]
+rpy = [0.0, 0.0, 0.81]
+[[gates]]
+pos = [-2.6, 1.3, 1.0]
+rpy = [0.0, 0.0, -0.21]
+
+# Obstacles are 1.52m high poles, positioned by their top
+[[obstacles]]
+pos = [-4.0, 0.0, 1.55]
+[[obstacles]]
+pos = [3.6, 0.0, 1.55]
+[[obstacles]]
+pos = [0.0, 2.5, 1.55]
+[[obstacles]]
+pos = [0.0, -2.5, 1.55]
+
+# Start positions on the low diagonal before the center, facing the first gate. Races with n drones
+# use the first n
+[[drones]]
+pos = [-1.0, 0.2, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0.0, 0.0, 0.0]
+ang_vel = [0.0, 0.0, 0.0]
+[[drones]]
+pos = [-1.0, 0.8, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0.0, 0.0, 0.0]
+ang_vel = [0.0, 0.0, 0.0]
+[[drones]]
+pos = [-1.7, 0.55, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0.0, 0.0, 0.0]
+ang_vel = [0.0, 0.0, 0.0]
+[[drones]]
+pos = [-1.7, 1.15, 0.01]
+rpy = [0.0, 0.0, -0.46]
+vel = [0.0, 0.0, 0.0]
+ang_vel = [0.0, 0.0, 0.0]
+
+# Drones that leave this arena crash. The limit below the floor lets drones land anywhere
+[safety_limits]
+pos_limit_low = [-8.0, -5.0, -1.0]
+pos_limit_high = [8.0, 5.0, 4.5]
