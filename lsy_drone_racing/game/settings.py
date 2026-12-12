@@ -1,0 +1,51 @@
+"""Settings of the game, which it keeps in a JSON file in the user's config folder."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+from pathlib import Path
+
+SIM_FREQS = [100, 200, 250, 500, 1000]  # Hz, multiples of the race env's 50 Hz
+FRAMERATES = [30, 60, 90, 120, 144, 240]
+PARTICLES = ["Off", "Low", "High"]
+VOLUMES = list(range(0, 101, 10))  # Percent
+
+
+@dataclasses.dataclass
+class Settings:
+    """Gameplay, video and audio settings of the game."""
+
+    sim_freq: int = 500  # Hz of the physics simulation
+    fullscreen: bool = False
+    resolution: tuple[int, int] = (1280, 720)  # Pixels of the window or the fullscreen mode
+    framerate: int = 60
+    particles: str = "High"
+    master_volume: int = 100  # Percent, scales the other volumes
+    drone_volume: int = 100
+    music_volume: int = 100
+    effects_volume: int = 100
+
+
+def settings_path() -> Path:
+    """Return the settings file: in %APPDATA% on Windows, in ~/.config on Linux."""
+    if os.name == "nt":
+        return Path(os.environ["APPDATA"]) / "DroneRacing" / "settings.json"
+    config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(config) / "DroneRacing" / "settings.json"
+
+
+def load_settings(path: Path) -> Settings:
+    """Load the settings from a file, or return the defaults if there is no file yet."""
+    if not path.exists():
+        return Settings()
+    data = json.loads(path.read_text())
+    data["resolution"] = tuple(data["resolution"])  # JSON has no tuples
+    return Settings(**data)
+
+
+def save_settings(settings: Settings, path: Path):
+    """Save the settings to a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dataclasses.asdict(settings), indent=2))

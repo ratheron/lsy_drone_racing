@@ -1,9 +1,9 @@
 """Menus of the game, controlled with the keyboard or the first gamepad.
 
-The keyboard selects with the arrow keys, goes forward with Enter and back with Backspace. The first
-gamepad selects with the D-pad, goes forward with A and back with B, by their position on an XBOX
-controller, e.g., cross and circle on a PlayStation controller. Hints at the bottom of the screen
-show the keys or the gamepad buttons, depending on which was used last.
+The keyboard selects with the up and down keys, changes values with the left and right keys, goes
+forward with Enter and back with Backspace. The first gamepad does the same with the D-pad, A and B,
+by their position on an XBOX controller, e.g., cross and circle on a PlayStation controller. Hints
+at the bottom of the screen show the keys or the gamepad buttons, depending on which was used last.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 KEYS = {
     pygame.K_UP: "up",
     pygame.K_DOWN: "down",
+    pygame.K_LEFT: "left",
+    pygame.K_RIGHT: "right",
     pygame.K_RETURN: "forward",
     pygame.K_KP_ENTER: "forward",
     pygame.K_BACKSPACE: "back",
@@ -26,6 +28,8 @@ KEYS = {
 BUTTONS = {
     pygame.CONTROLLER_BUTTON_DPAD_UP: "up",
     pygame.CONTROLLER_BUTTON_DPAD_DOWN: "down",
+    pygame.CONTROLLER_BUTTON_DPAD_LEFT: "left",
+    pygame.CONTROLLER_BUTTON_DPAD_RIGHT: "right",
     pygame.CONTROLLER_BUTTON_A: "forward",
     pygame.CONTROLLER_BUTTON_B: "back",
 }
@@ -50,7 +54,7 @@ class MenuInput:
             self.device = "gamepad"
 
     def action(self, event: pygame.event.Event) -> str | None:
-        """Return the menu action of an event: "up", "down", "forward", "back" or None."""
+        """Return the menu action of an event: "up", "down", "left", "right", "forward", "back"."""
         if event.type == pygame.KEYDOWN and event.key in KEYS:
             self.device = "keyboard"
             return KEYS[event.key]
@@ -102,6 +106,21 @@ def draw_menu(screen: pygame.Surface, items: list[str], selected: int):
         screen.blit(text, text.get_rect(center=(screen.get_width() // 2, top + i * spacing)))
 
 
+def draw_options(screen: pygame.Surface, options: list[tuple[str, str]], selected: int):
+    """Draw options as their name and value, with the selected one highlighted."""
+    option_font = font(screen.get_height() // 15)
+    spacing = option_font.get_linesize() * 1.4
+    top = screen.get_height() * 0.55 - spacing * (len(options) - 1) / 2
+    center = screen.get_width() // 2
+    for i, (name, value) in enumerate(options):
+        color = SELECTED if i == selected else UNSELECTED
+        y = top + i * spacing
+        text = option_font.render(name, True, color)
+        screen.blit(text, text.get_rect(midright=(center - option_font.size("  ")[0], y)))
+        text = option_font.render(f"< {value} >" if i == selected else value, True, color)
+        screen.blit(text, text.get_rect(midleft=(center + option_font.size("  ")[0], y)))
+
+
 def draw_lines(screen: pygame.Surface, lines: list[str]):
     """Draw lines of text centered on the screen."""
     line_font = font(screen.get_height() // 20)
@@ -117,7 +136,8 @@ def draw_hints(screen: pygame.Surface, hints: list[tuple[str, str]], device: str
 
     Args:
         screen: The screen to draw on.
-        hints: The actions "select", "forward" or "back" with what they do, e.g., ("back", "Back").
+        hints: The actions "select", "change", "forward" or "back" with what they do, e.g.,
+            ("back", "Back").
         device: "keyboard" or "gamepad".
     """
     size = max(screen.get_height() // 22, 12)
@@ -133,10 +153,12 @@ def draw_hints(screen: pygame.Surface, hints: list[tuple[str, str]], device: str
 def _hint(action: str, label: str, device: str, size: int) -> pygame.Surface:
     """Draw the keys or buttons of an action followed by what it does."""
     glyphs = {
-        ("keyboard", "select"): [_arrow_key(size, up=True), _arrow_key(size, up=False)],
+        ("keyboard", "select"): [_arrow_key(size, "up"), _arrow_key(size, "down")],
+        ("keyboard", "change"): [_arrow_key(size, "left"), _arrow_key(size, "right")],
         ("keyboard", "forward"): [_key("Enter", size)],
         ("keyboard", "back"): [_key("Backspace", size)],
-        ("gamepad", "select"): [_dpad(size)],
+        ("gamepad", "select"): [_dpad(size, vertical=True)],
+        ("gamepad", "change"): [_dpad(size, vertical=False)],
         ("gamepad", "forward"): [_button("A", BUTTON_A, size)],
         ("gamepad", "back"): [_button("B", BUTTON_B, size)],
     }[(device, action)]
@@ -156,10 +178,15 @@ def _key(label: str, size: int) -> pygame.Surface:
     return _keycap(text.get_width() + size // 2, size, text)
 
 
-def _arrow_key(size: int, up: bool) -> pygame.Surface:
+def _arrow_key(size: int, direction: str) -> pygame.Surface:
     arrow = pygame.Surface((size // 2, size // 2), pygame.SRCALPHA)
     w = arrow.get_width()
-    corners = [(w / 2, 0), (w, w), (0, w)] if up else [(0, 0), (w, 0), (w / 2, w)]
+    corners = {
+        "up": [(w / 2, 0), (w, w), (0, w)],
+        "down": [(0, 0), (w, 0), (w / 2, w)],
+        "left": [(0, w / 2), (w, 0), (w, w)],
+        "right": [(0, 0), (w, w / 2), (0, w)],
+    }[direction]
     pygame.draw.polygon(arrow, "white", corners)
     return _keycap(int(size * 1.2), size, arrow)
 
@@ -181,11 +208,13 @@ def _button(label: str, color: tuple[int, int, int], size: int) -> pygame.Surfac
     return button
 
 
-def _dpad(size: int) -> pygame.Surface:
-    """Draw a D-pad with its up and down arms highlighted."""
+def _dpad(size: int, vertical: bool) -> pygame.Surface:
+    """Draw a D-pad with its vertical or horizontal arms highlighted."""
     side = int(size * 1.4)
     arm = side // 3
     dpad = pygame.Surface((side, side), pygame.SRCALPHA)
-    pygame.draw.rect(dpad, UNSELECTED, (0, arm, side, arm), border_radius=3)
-    pygame.draw.rect(dpad, "white", (arm, 0, arm, side), border_radius=3)
+    horizontal, upright = (0, arm, side, arm), (arm, 0, arm, side)
+    dim, lit = (horizontal, upright) if vertical else (upright, horizontal)
+    pygame.draw.rect(dpad, UNSELECTED, dim, border_radius=3)
+    pygame.draw.rect(dpad, "white", lit, border_radius=3)
     return dpad
