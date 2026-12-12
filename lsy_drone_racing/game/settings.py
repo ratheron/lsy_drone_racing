@@ -14,12 +14,14 @@ assert all(sim % control == 0 for sim in SIM_FREQS for control in CONTROL_FREQS)
 FRAMERATES = [30, 60, 90, 120, 144, 240]
 PARTICLES = ["Off", "Low", "High"]
 VOLUMES = list(range(0, 101, 10))  # Percent
+MAX_NAME_LENGTH = 16
 
 
 @dataclasses.dataclass
 class Settings:
     """Gameplay, video and audio settings of the game."""
 
+    player_name: str = ""  # The game asks for it at the first start
     control_freq: int = 50  # Hz at which the race reads the gamepads and steps the drones
     sim_freq: int = 500  # Hz of the physics simulation
     fullscreen: bool = False

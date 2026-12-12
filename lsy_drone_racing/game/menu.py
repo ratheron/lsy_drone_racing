@@ -120,7 +120,6 @@ def draw_options(
         y = top + i * spacing
         text = option_font.render(name, True, color)
         screen.blit(text, text.get_rect(midright=(center - option_font.size("  ")[0], y)))
-        value = f"< {value} >" if i == selected else value
         text = option_font.render(value, True, UNSAVED if unsaved[i] else color)
         screen.blit(text, text.get_rect(midleft=(center + option_font.size("  ")[0], y)))
 
@@ -161,6 +160,7 @@ def _hint(action: str, label: str, device: str, size: int) -> pygame.Surface:
         ("keyboard", "change"): [_arrow_key(size, "left"), _arrow_key(size, "right")],
         ("keyboard", "forward"): [_key("Enter", size)],
         ("keyboard", "back"): [_key("Backspace", size)],
+        ("keyboard", "cancel"): [_key("Esc", size)],
         ("gamepad", "select"): [_dpad(size, vertical=True)],
         ("gamepad", "change"): [_dpad(size, vertical=False)],
         ("gamepad", "forward"): [_button("A", BUTTON_A, size)],
