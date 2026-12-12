@@ -584,3 +584,34 @@ def test_gate_scale_scales_gate_pass(gate_scale: float, passed: bool):
     new_data = _update_target_gates(data)
     assert int(np.asarray(new_data.n_gates_passed[0, 0])) == int(passed)
     env.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("drone_collisions", [True, False])
+def test_drone_collisions_disable_drones(drone_collisions: bool):
+    """Overlapping drones are only disabled if drone collisions are enabled.
+
+    To be moved upstream.
+    """
+    config = load_config(CONFIG_PATH / "multi_level0.toml")
+    config.sim.drone_collisions = drone_collisions
+    env = gymnasium.make(
+        "MultiDroneRacing-v0",
+        freq=config.env.kwargs[0]["freq"],
+        sim_config=config.sim,
+        track=config.env.track,
+        sensor_range=config.env.kwargs[0]["sensor_range"],
+        control_mode="state",
+        seed=config.env.seed,
+    )
+    env.reset()
+    data = env.unwrapped.data
+    pos = data.sim_data.states.pos.at[...].set(jp.array([0.0, 0.0, 1.0]))  # Away from the track
+    data = data.replace(
+        sim_data=data.sim_data.replace(states=data.sim_data.states.replace(pos=pos))
+    )
+    contact_check_fn = env.unwrapped.build_contact_check_fn()
+    data = _update_disabled_drones(data, contact_check_fn(data))
+    assert bool(jp.all(data.disabled_drones)) == drone_collisions
+    assert bool(jp.any(data.disabled_drones)) == drone_collisions
+    env.close()

@@ -403,7 +403,9 @@ class RaceCoreEnv:
         gates, obstacles, drones = load_track(track)
         n_gates, n_obstacles = len(track.gates), len(track.obstacles)
         gate_sequence, gate_sequence_direction = load_gate_order(track, n_gates)
-        contact_masks = _load_contact_masks(self.sim)
+        # To be moved upstream: drones can fly through each other
+        self.drone_collisions = sim_config.get("drone_collisions", True)
+        contact_masks = _load_contact_masks(self.sim, self.drone_collisions)
         specs = {} if disturbances is None else disturbances
         disturbances = {mode: rng_spec2fn(spec) for mode, spec in specs.items()}
         specs = {} if randomizations is None else randomizations
@@ -619,7 +621,7 @@ class RaceCoreEnv:
             poses **inside** the function. This way, we can only pass EnvData, which is faster to
             canonicalize.
         """
-        contact_masks = _load_contact_masks(self.sim)
+        contact_masks = _load_contact_masks(self.sim, self.drone_collisions)
         gate_ids, obstacle_ids = self.mocap_ids
         _mjx_data = self.sim.mjx_data
 
@@ -849,8 +851,14 @@ def _mark_drones_for_reset(data: EnvData) -> EnvData:
     return data.replace(marked_for_reset=marked_for_reset)
 
 
-def _load_contact_masks(sim: Sim) -> Array:
-    """Load contact masks for the simulation that zero out irrelevant contacts per drone."""
+def _load_contact_masks(sim: Sim, drone_collisions: bool) -> Array:
+    """Load contact masks for the simulation that zero out irrelevant contacts per drone.
+
+    Args:
+        sim: The simulation.
+        drone_collisions: Whether contacts between drones count. If False, drones fly through each
+            other.
+    """
     sim.contacts()  # Trigger initial contact information computation
     contact = sim.mjx_data._impl.contact
     n_contacts = len(contact.geom1[0])
@@ -869,6 +877,11 @@ def _load_contact_masks(sim: Sim) -> Array:
     geom2_valid = (geom2 >= geom_start) & (geom2 < geom_start + geom_count)
     floor_mask = geom1_valid | geom2_valid
     masks = masks & ~floor_mask  # Disable contacts with the floor
+    if not drone_collisions:  # To be moved upstream
+        drone_ids = [sim.mj_model.body(f"drone:{i}").id for i in range(sim.n_drones)]
+        geom1_drone = np.isin(sim.mj_model.geom_bodyid[np.asarray(geom1)], drone_ids)
+        geom2_drone = np.isin(sim.mj_model.geom_bodyid[np.asarray(geom2)], drone_ids)
+        masks = masks & ~(geom1_drone & geom2_drone)
 
     masks = np.tile(masks[None, ...], (sim.n_worlds, 1, 1))
     return masks
