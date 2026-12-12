@@ -1,4 +1,4 @@
-"""Settings of the game, which it keeps in a JSON file in the user's config folder."""
+"""Settings of the game, which it keeps in a JSON file in the game's data folder."""
 
 from __future__ import annotations
 
@@ -34,12 +34,16 @@ class Settings:
     effects_volume: int = 100
 
 
-def settings_path() -> Path:
-    """Return the settings file: in %APPDATA% on Windows, in ~/.config on Linux."""
+def data_dir() -> Path:
+    """Return the folder of the settings and records, in %APPDATA% or ~/.config."""
     if os.name == "nt":
-        return Path(os.environ["APPDATA"]) / "DroneRacing" / "settings.json"
-    config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(config) / "DroneRacing" / "settings.json"
+        return Path(os.environ["APPDATA"]) / "DroneRacing"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "DroneRacing"
+
+
+def settings_path() -> Path:
+    """Return the settings file."""
+    return data_dir() / "settings.json"
 
 
 def load_settings(path: Path) -> Settings:

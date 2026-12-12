@@ -14,11 +14,16 @@ if TYPE_CHECKING:
     from lsy_drone_racing.game.env import GameEnv
 
 HIGHLIGHT_RGBA = np.array([1.0, 0.5, 0.0, 0.4], dtype=np.float32)  # Next gate's opening
+GHOST_RGBA = np.array([0.75, 0.9, 1.0, 0.35], dtype=np.float32)
+GHOST_FADE = (0.2, 0.7)  # m from the camera where the ghost starts to show and where it fully shows
 ARROW_COLOR = (255, 140, 0)
 
 
 class RaceView:
-    """Renders the race from a drone's camera or from behind it, with its next gate highlighted."""
+    """Renders the race from a drone's camera or from behind it, with its next gate highlighted.
+
+    A ghost, i.e., a see-through copy of the first drone, can fly along, e.g., a recorded run.
+    """
 
     def __init__(self, env: GameEnv):
         """Prepare the view of a race. The renderer opens with the first frame."""
@@ -28,9 +33,19 @@ class RaceView:
         self.drone_ids = [model.body(f"drone:{i}").id for i in range(env.sim.n_drones)]
         gate_size = np.asarray(env.data.gate_size)
         self.highlight_size = np.array([0.005, gate_size[0] / 2, gate_size[1] / 2])
+        # The bodies of the first drone, e.g., its frame and propellers, which the ghost copies
+        root = model.body_rootid[self.drone_ids[0]]
+        self.ghost_bodies = np.flatnonzero(model.body_rootid == root)
         self.renderer = None
 
-    def render(self, size: tuple[int, int], drone: int, chase: bool, next_gate: int) -> np.ndarray:
+    def render(
+        self,
+        size: tuple[int, int],
+        drone: int,
+        chase: bool,
+        next_gate: int,
+        ghost: tuple[np.ndarray, np.ndarray] | None = None,
+    ) -> np.ndarray:
         """Render the current state of the race. Call `GameEnv.sync_render` before.
 
         Args:
@@ -38,6 +53,7 @@ class RaceView:
             drone: The drone whose camera to render from.
             chase: Render from behind the drone instead of from its camera.
             next_gate: The gate to highlight.
+            ghost: The position and scalar-last orientation quaternion of the ghost, or None.
 
         Returns:
             The RGB image with shape (height, width, 3).
@@ -58,7 +74,37 @@ class RaceView:
                 geom, box, self.highlight_size, data.xpos[gate], data.xmat[gate], HIGHLIGHT_RGBA
             )
             scene.ngeom += 1
+        if ghost is not None:
+            self._add_ghost(*ghost)
         return self.renderer.render()
+
+    def _add_ghost(self, pos: np.ndarray, quat: np.ndarray):
+        """Add a see-through copy of the first drone's geoms at a pose to the scene."""
+        model, data, scene = self.env.sim.mj_model, self.env.sim.mj_data, self.renderer.scene
+        distance = np.linalg.norm(pos - np.asarray(scene.camera[0].pos))
+        fade = np.clip((distance - GHOST_FADE[0]) / (GHOST_FADE[1] - GHOST_FADE[0]), 0.0, 1.0)
+        if fade == 0:  # Right in front of the camera, the ghost would block the view
+            return
+        rgba = GHOST_RGBA * np.array([1.0, 1.0, 1.0, fade], dtype=np.float32)
+        drone = self.drone_ids[0]
+        drone_rot = data.xmat[drone].reshape(3, 3)
+        ghost_rot = R.from_quat(quat).as_matrix()
+        for i in range(scene.ngeom):
+            geom = scene.geoms[i]
+            if geom.objtype != mujoco.mjtObj.mjOBJ_GEOM:
+                continue
+            if model.geom_bodyid[geom.objid] not in self.ghost_bodies:
+                continue
+            if scene.ngeom >= scene.maxgeom:
+                return
+            # The geom's pose relative to the drone, moved to the ghost
+            rel_pos = drone_rot.T @ (geom.pos - data.xpos[drone])
+            rel_mat = drone_rot.T @ geom.mat.reshape(3, 3)
+            copy = scene.geoms[scene.ngeom]
+            mat = (ghost_rot @ rel_mat).flatten()
+            mujoco.mjv_initGeom(copy, geom.type, geom.size, ghost_rot @ rel_pos + pos, mat, rgba)
+            copy.dataid = geom.dataid  # The mesh of mesh geoms
+            scene.ngeom += 1
 
     def close(self):
         """Close the renderer."""

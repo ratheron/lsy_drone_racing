@@ -44,6 +44,7 @@ from lsy_drone_racing.game.menu import (
     font,
 )
 from lsy_drone_racing.game.pilot import Pilot, reset_held
+from lsy_drone_racing.game.records import Run, ghost_path, load_run, save_run
 from lsy_drone_racing.game.settings import (
     CONTROL_FREQS,
     FRAMERATES,
@@ -52,6 +53,7 @@ from lsy_drone_racing.game.settings import (
     SIM_FREQS,
     VOLUMES,
     Settings,
+    data_dir,
     load_settings,
     save_settings,
     settings_path,
@@ -73,6 +75,7 @@ IDLE_THRUST = 0.9  # Share of the hover thrust before the start, which spins up 
 # Most physics steps between two frames. If drawing a frame takes longer than this many steps, the
 # race slows down instead of skipping ever more steps
 MAX_STEPS_PER_FRAME = 5
+SPLIT_TIME = 2.0  # s that the time difference to the best run stays on screen after each gate
 SETTINGS_MENU = ["Gameplay", "Video", "Audio"]
 
 
@@ -144,13 +147,19 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
         env.step(np.zeros((1, 4), dtype=np.float32))
         env.reset_to_gates(np.ones(1, dtype=bool))
         hints = [("select", "Select"), ("forward", "OK")]
+        best_path = ghost_path(data_dir(), TRACK, settings.player_name)
         while True:
-            status, race_time = race(menu_input, settings, env, view)
+            best = load_run(best_path)
+            status, run = race(menu_input, settings, env, view, best)
             if status != "finished":
                 return status == "quit"
-            title = format_time(race_time)
+            if best is None or run.time < best.time:
+                save_run(run, best_path)
+                subtitle = "New best!"
+            else:
+                subtitle = f"Best {format_time(best.time)}   +{run.time - best.time:.2f}"
             action, selected = menu_screen(
-                menu_input, settings, title, ["Retry", "Menu"], 0, hints, "Finished!"
+                menu_input, settings, format_time(run.time), ["Retry", "Menu"], 0, hints, subtitle
             )
             if action is None:
                 return False
@@ -162,15 +171,16 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
 
 
 def race(
-    menu_input: MenuInput, settings: Settings, env: GameEnv, view: RaceView
-) -> tuple[str, float]:
+    menu_input: MenuInput, settings: Settings, env: GameEnv, view: RaceView, best: Run | None
+) -> tuple[str, Run | None]:
     """Fly one run of the time trial: count down, then race until the finish.
 
-    The drone steps at the control frequency by the clock, independent of the framerate.
+    The drone steps at the control frequency by the clock, independent of the framerate. The best
+    run flies along as a ghost, and each gate shows how far ahead or behind of it the player is.
 
     Returns:
-        "finished" and the race time in s, or "quit" or "closed" if the player quit or closed the
-        window, and NaN.
+        "finished" and the recorded run, or "quit" or "closed" if the player quit or closed the
+        window, and None.
     """
     freq = settings.control_freq
     params = load_params(env.sim.dynamics, env.sim.drone)
@@ -184,15 +194,17 @@ def race(
     n_gates = len(env.track.gates)
     n_laps = env.data.gate_sequence.shape[0] // n_gates
     chase, reset_step, step = False, None, 0
+    times, positions, quats, gate_times = [], [], [], []
+    split = None  # Time difference to the best run at the last gate, as (until, text, color)
     clock = pygame.time.Clock()
     t_start = time.perf_counter()
     while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                return "closed", math.nan
+                return "closed", None
             action = menu_input.action(event)
             if action == "quit":
-                return "quit", math.nan
+                return "quit", None
             if action == "camera":
                 chase = not chase
         n_steps = int((time.perf_counter() - t_start) * freq) - step
@@ -204,10 +216,25 @@ def race(
                 action = idle
             else:
                 action = pilot.command(menu_input.gamepad, np.asarray(obs["quat"][0]))[None]
+            n_passed = int(obs["n_gates_passed"][0])
             obs, _, terminated, _, _ = env.step(action)
             step += 1
+            if step >= start_step:
+                race_time = (step - start_step) / freq
+                times.append(race_time)
+                positions.append(np.asarray(obs["pos"][0]))
+                quats.append(np.asarray(obs["quat"][0]))
+                if int(obs["n_gates_passed"][0]) > n_passed:
+                    gate_times.append(race_time)
+                    if best is not None:
+                        delta = race_time - best.gate_times[len(gate_times) - 1]
+                        color = (90, 220, 90) if delta <= 0 else (255, 90, 90)
+                        split = (race_time + SPLIT_TIME, f"{delta:+.2f}", color)
             if terminated:
-                return "finished", float(env.finish_times[0]) - COUNTDOWN
+                run = Run(
+                    np.array(times), np.array(positions), np.array(quats), np.array(gate_times)
+                )
+                return "finished", run
             if step <= start_step or not reset_held(menu_input.gamepad):
                 reset_step = None
             elif reset_step is None:
@@ -222,13 +249,14 @@ def race(
         next_gate = int(env.data.gate_sequence[n_passed])
         screen = pygame.display.get_surface()
         size = screen.get_size()
-        image = view.render(size, 0, chase, next_gate)
+        race_time = max(step - start_step, 0) / freq
+        ghost = None if best is None else best.pose(race_time)
+        image = view.render(size, 0, chase, next_gate, ghost)
         screen.blit(pygame.image.frombuffer(image, size, "RGB"), (0, 0))
         if step >= start_step:  # Before the start, the hints are at the bottom
             gate_pos = env.sim.mj_data.xpos[view.gate_ids[next_gate]]
             draw_arrow(screen, np.asarray(obs["pos"][0]), np.asarray(obs["quat"][0]), gate_pos)
         hud_font = font(size[1] // 16)
-        race_time = max(step - start_step, 0) / freq
         lap, gate = n_passed // n_gates + 1, n_passed % n_gates + 1
         status = hud_font.render(
             f"Lap {lap}/{n_laps}   Gate {gate}/{n_gates}", True, "white", "black"
@@ -236,6 +264,9 @@ def race(
         screen.blit(status, (16, 16))
         clock_text = hud_font.render(format_time(race_time), True, "white", "black")
         screen.blit(clock_text, clock_text.get_rect(topright=(size[0] - 16, 16)))
+        if split is not None and race_time < split[0]:
+            text = hud_font.render(split[1], True, split[2], "black")
+            screen.blit(text, text.get_rect(topright=(size[0] - 16, 24 + clock_text.get_height())))
         center = (size[0] // 2, size[1] // 2)
         if step < start_step:
             count = font(size[1] // 3).render(
