@@ -1,0 +1,191 @@
+"""Menus of the game, controlled with the keyboard or the first gamepad.
+
+The keyboard selects with the arrow keys, goes forward with Enter and back with Backspace. The first
+gamepad selects with the D-pad, goes forward with A and back with B, by their position on an XBOX
+controller, e.g., cross and circle on a PlayStation controller. Hints at the bottom of the screen
+show the keys or the gamepad buttons, depending on which was used last.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+
+import pygame
+import pygame._sdl2.controller as sdl_controller
+
+logger = logging.getLogger(__name__)
+
+KEYS = {
+    pygame.K_UP: "up",
+    pygame.K_DOWN: "down",
+    pygame.K_RETURN: "forward",
+    pygame.K_KP_ENTER: "forward",
+    pygame.K_BACKSPACE: "back",
+}
+BUTTONS = {
+    pygame.CONTROLLER_BUTTON_DPAD_UP: "up",
+    pygame.CONTROLLER_BUTTON_DPAD_DOWN: "down",
+    pygame.CONTROLLER_BUTTON_A: "forward",
+    pygame.CONTROLLER_BUTTON_B: "back",
+}
+BACKGROUND = (18, 20, 26)
+SELECTED = (255, 140, 0)
+UNSELECTED = (150, 152, 160)
+KEYCAP = (70, 72, 80)
+BUTTON_A = (90, 170, 60)
+BUTTON_B = (210, 50, 40)
+
+
+class MenuInput:
+    """Turn the events of the keyboard and the first gamepad into menu actions."""
+
+    def __init__(self):
+        """Open the first gamepad, if there is one."""
+        sdl_controller.init()
+        self.gamepad = None
+        self.device = "keyboard"  # The device whose hints to show
+        self._open_gamepad()
+        if self.gamepad is not None:
+            self.device = "gamepad"
+
+    def action(self, event: pygame.event.Event) -> str | None:
+        """Return the menu action of an event: "up", "down", "forward", "back" or None."""
+        if event.type == pygame.KEYDOWN and event.key in KEYS:
+            self.device = "keyboard"
+            return KEYS[event.key]
+        if event.type in (pygame.CONTROLLERDEVICEADDED, pygame.CONTROLLERDEVICEREMOVED):
+            self._open_gamepad()  # Gamepad indices change when gamepads come and go
+            return None
+        if event.type == pygame.CONTROLLERBUTTONDOWN and event.button in BUTTONS:
+            gamepad = self.gamepad
+            if gamepad is not None and event.instance_id == gamepad.as_joystick().get_instance_id():
+                self.device = "gamepad"
+                return BUTTONS[event.button]
+        return None
+
+    def _open_gamepad(self):
+        if self.gamepad is not None:
+            self.gamepad.quit()
+            self.gamepad = None
+        if pygame.joystick.get_count() == 0:
+            self.device = "keyboard"
+            return
+        if not sdl_controller.is_controller(0):
+            name = pygame.joystick.Joystick(0).get_name()
+            logger.warning(f"SDL does not know the layout of gamepad {name}, use the keyboard")
+            self.device = "keyboard"
+            return
+        self.gamepad = sdl_controller.Controller(0)
+
+
+@functools.cache
+def font(size: int) -> pygame.font.Font:
+    """Return pygame's default font in the given size in pixels."""
+    return pygame.font.Font(None, size)
+
+
+def draw_title(screen: pygame.Surface, title: str):
+    """Draw a title at the top of the screen."""
+    text = font(screen.get_height() // 7).render(title, True, "white")
+    screen.blit(text, text.get_rect(midtop=(screen.get_width() // 2, screen.get_height() // 10)))
+
+
+def draw_menu(screen: pygame.Surface, items: list[str], selected: int):
+    """Draw the menu items centered on the screen, with the selected one highlighted."""
+    item_font = font(screen.get_height() // 13)
+    spacing = item_font.get_linesize() * 1.4
+    top = screen.get_height() * 0.55 - spacing * (len(items) - 1) / 2
+    for i, item in enumerate(items):
+        color = SELECTED if i == selected else UNSELECTED
+        text = item_font.render(f"> {item} <" if i == selected else item, True, color)
+        screen.blit(text, text.get_rect(center=(screen.get_width() // 2, top + i * spacing)))
+
+
+def draw_lines(screen: pygame.Surface, lines: list[str]):
+    """Draw lines of text centered on the screen."""
+    line_font = font(screen.get_height() // 20)
+    spacing = line_font.get_linesize() * 1.3
+    top = screen.get_height() * 0.5 - spacing * (len(lines) - 1) / 2
+    for i, line in enumerate(lines):
+        text = line_font.render(line, True, "white")
+        screen.blit(text, text.get_rect(center=(screen.get_width() // 2, top + i * spacing)))
+
+
+def draw_hints(screen: pygame.Surface, hints: list[tuple[str, str]], device: str):
+    """Draw what to press at the bottom of the screen, for the keyboard or the gamepad.
+
+    Args:
+        screen: The screen to draw on.
+        hints: The actions "select", "forward" or "back" with what they do, e.g., ("back", "Back").
+        device: "keyboard" or "gamepad".
+    """
+    size = max(screen.get_height() // 22, 12)
+    surfaces = [_hint(action, label, device, size) for action, label in hints]
+    gap = 2 * size
+    x = (screen.get_width() - sum(s.get_width() for s in surfaces) - gap * (len(surfaces) - 1)) // 2
+    y = screen.get_height() - 2 * size
+    for surface in surfaces:
+        screen.blit(surface, surface.get_rect(midleft=(x, y)))
+        x += surface.get_width() + gap
+
+
+def _hint(action: str, label: str, device: str, size: int) -> pygame.Surface:
+    """Draw the keys or buttons of an action followed by what it does."""
+    glyphs = {
+        ("keyboard", "select"): [_arrow_key(size, up=True), _arrow_key(size, up=False)],
+        ("keyboard", "forward"): [_key("Enter", size)],
+        ("keyboard", "back"): [_key("Backspace", size)],
+        ("gamepad", "select"): [_dpad(size)],
+        ("gamepad", "forward"): [_button("A", BUTTON_A, size)],
+        ("gamepad", "back"): [_button("B", BUTTON_B, size)],
+    }[(device, action)]
+    glyphs.append(font(size).render(label, True, "white"))
+    pad = size // 3
+    width = sum(g.get_width() for g in glyphs) + pad * (len(glyphs) - 1)
+    surface = pygame.Surface((width, max(g.get_height() for g in glyphs)), pygame.SRCALPHA)
+    x = 0
+    for glyph in glyphs:
+        surface.blit(glyph, glyph.get_rect(midleft=(x, surface.get_height() // 2)))
+        x += glyph.get_width() + pad
+    return surface
+
+
+def _key(label: str, size: int) -> pygame.Surface:
+    text = font(size).render(label, True, "white")
+    return _keycap(text.get_width() + size // 2, size, text)
+
+
+def _arrow_key(size: int, up: bool) -> pygame.Surface:
+    arrow = pygame.Surface((size // 2, size // 2), pygame.SRCALPHA)
+    w = arrow.get_width()
+    corners = [(w / 2, 0), (w, w), (0, w)] if up else [(0, 0), (w, 0), (w / 2, w)]
+    pygame.draw.polygon(arrow, "white", corners)
+    return _keycap(int(size * 1.2), size, arrow)
+
+
+def _keycap(width: int, height: int, content: pygame.Surface) -> pygame.Surface:
+    cap = pygame.Surface((width, int(height * 1.2)), pygame.SRCALPHA)
+    pygame.draw.rect(cap, KEYCAP, cap.get_rect(), border_radius=height // 5)
+    pygame.draw.rect(cap, "white", cap.get_rect(), 2, border_radius=height // 5)
+    cap.blit(content, content.get_rect(center=cap.get_rect().center))
+    return cap
+
+
+def _button(label: str, color: tuple[int, int, int], size: int) -> pygame.Surface:
+    button = pygame.Surface((int(size * 1.2), int(size * 1.2)), pygame.SRCALPHA)
+    center = button.get_rect().center
+    pygame.draw.circle(button, color, center, button.get_width() // 2)
+    text = font(size).render(label, True, "white")
+    button.blit(text, text.get_rect(center=center))
+    return button
+
+
+def _dpad(size: int) -> pygame.Surface:
+    """Draw a D-pad with its up and down arms highlighted."""
+    side = int(size * 1.4)
+    arm = side // 3
+    dpad = pygame.Surface((side, side), pygame.SRCALPHA)
+    pygame.draw.rect(dpad, UNSELECTED, (0, arm, side, arm), border_radius=3)
+    pygame.draw.rect(dpad, "white", (arm, 0, arm, side), border_radius=3)
+    return dpad
