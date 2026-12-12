@@ -39,6 +39,7 @@ def test_crashed_drone_respawns_behind_crash():
     set_state(env, [pos], [[0.0, 0.0, 3.0]])  # Flies through the ceiling of the arena
     obs, _, terminated, _, _ = env.step(hover(1))
     assert not np.asarray(env.data.disabled_drones).any()
+    assert env.respawned[0]
     assert not terminated
     assert np.allclose(obs["pos"][0], np.array(pos) - [0.0, 0.0, RESPAWN_DISTANCE], atol=1e-5)
     assert np.allclose(obs["vel"][0], 0.0)

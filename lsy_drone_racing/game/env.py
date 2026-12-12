@@ -79,11 +79,13 @@ class GameEnv(MultiDroneRaceEnv):
         rpy = [d["rpy"] for d in track.drones]
         self.start_quat = R.from_euler("xyz", rpy).as_quat().astype(np.float32)
         self.finish_times = np.full(n_drones, np.nan)  # s, NaN until the drone finished
+        self.respawned = np.zeros(n_drones, dtype=bool)  # Drones that respawned in the last step
 
     def reset(self, seed: int | None = None, options: dict | None = None) -> tuple[dict, dict]:
         """Reset the race. See `MultiDroneRaceEnv.reset`."""
         obs, info = super().reset(seed=seed, options=options)
         self.finish_times[:] = np.nan
+        self.respawned = np.zeros_like(self.respawned)
         return obs, info
 
     def step(self, action: Array) -> tuple[dict, Array, bool, bool, dict]:
@@ -99,8 +101,9 @@ class GameEnv(MultiDroneRaceEnv):
         # The env moves crashed drones below the floor, so we respawn from the state before the step
         prev = self.data.sim_data.states
         _, reward, _, truncated, info = super().step(action)
-        self.data, obs = _respawn_crashed(self.data, prev.pos, prev.vel, prev.quat)
+        self.data, obs, crashed = _respawn_crashed(self.data, prev.pos, prev.vel, prev.quat)
         obs = {k: v[0] for k, v in obs.items()}
+        self.respawned = np.asarray(crashed[0])
         finished = np.asarray(obs["n_gates_passed"]) == self.data.gate_sequence.shape[0]
         new = finished & np.isnan(self.finish_times)
         self.finish_times[new] = int(self.data.steps[0]) / self.settings.freq
@@ -172,7 +175,7 @@ def _place_drones(data: EnvData, mask: Array, pos: Array, quat: Array) -> EnvDat
 @jax.jit
 def _respawn_crashed(
     data: EnvData, prev_pos: Array, prev_vel: Array, prev_quat: Array
-) -> tuple[EnvData, dict[str, Array]]:
+) -> tuple[EnvData, dict[str, Array], Array]:
     """Respawn crashed drones at rest behind the point where they crashed, with the same heading.
 
     Args:
@@ -182,7 +185,7 @@ def _respawn_crashed(
         prev_quat: The drone orientations before that step.
 
     Returns:
-        The env data and the observation.
+        The env data, the observation, and which drones crashed.
     """
     crashed = data.disabled_drones & (data.n_gates_passed < data.gate_sequence.shape[0])
     x, y, z, w = jp.moveaxis(prev_quat, -1, 0)
@@ -196,7 +199,7 @@ def _respawn_crashed(
     pos = jp.clip(pos, data.pos_limit_low + 0.1, data.pos_limit_high - 0.1)
     quat = jp.stack([zeros, zeros, jp.sin(yaw / 2), jp.cos(yaw / 2)], axis=-1)
     data = _place_drones(data, crashed, pos, quat)
-    return data, race_core.obs(data)
+    return data, race_core.obs(data), crashed
 
 
 _obs = jax.jit(race_core.obs)

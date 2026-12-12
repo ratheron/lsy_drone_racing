@@ -28,6 +28,7 @@ import numpy as np
 import pygame
 from OpenGL import GL  # After mujoco, which picks the OpenGL platform
 
+from lsy_drone_racing.game.bots import DIFFICULTIES, Bot
 from lsy_drone_racing.game.env import TRACKS_DIR, GameEnv
 from lsy_drone_racing.game.menu import (
     BACKGROUND,
@@ -175,33 +176,59 @@ def local_multiplayer(menu_input: MenuInput, settings: Settings) -> bool:
         False if the window was closed, True otherwise.
     """
     max_players = min(MAX_PLAYERS, len(menu_input.gamepads) + 1)  # The keyboard is a device too
-    counts = [str(n) for n in range(1, max_players + 1)]
-    chosen = [min(1, max_players - 1)]
+    n_slots = len(load_config(TRACKS_DIR / f"{TRACK}.toml").drones)  # Start positions
+    difficulties = list(DIFFICULTIES)
+
+    def options(chosen: list[int]) -> list[tuple[str, list[str]]]:
+        n_bots = n_slots - (chosen[0] + 1)  # Bots take the start positions that players leave
+        return [
+            ("Players", [str(n) for n in range(1, max_players + 1)]),
+            ("Bots", [str(n) for n in range(n_bots + 1)]),
+            ("Bot difficulty", difficulties),
+        ]
+
+    chosen = [min(1, max_players - 1), 0, 0]
     while True:
-        action, chosen = choice_screen(
-            menu_input, settings, "Local multiplayer", [("Players", counts, chosen[0])]
-        )
+        action, chosen = choice_screen(menu_input, settings, "Local multiplayer", options, chosen)
         if action != "forward":
             return action == "back"
-        action, players = setup_players(menu_input, settings, chosen[0] + 1)
+        n_players = chosen[0] + 1
+        action, players = setup_players(menu_input, settings, n_players)
         if action is None:
             return False
-        if action == "forward" and not multiplayer_race(menu_input, settings, players):
+        speed = DIFFICULTIES[difficulties[chosen[2]]]
+        if action == "forward" and not multiplayer_race(
+            menu_input, settings, players, chosen[1], speed
+        ):
             return False
 
 
-def multiplayer_race(menu_input: MenuInput, settings: Settings, players: list[Player]) -> bool:
-    """Race the players against each other, again and again until they go back to the lobby.
+def multiplayer_race(
+    menu_input: MenuInput, settings: Settings, players: list[Player], n_bots: int, speed: float
+) -> bool:
+    """Race the players and bots against each other, again and again until they go back.
+
+    Args:
+        menu_input: The input of the devices.
+        settings: The settings of the game.
+        players: The players.
+        n_bots: The number of bots.
+        speed: The speed factor of the bots, see DIFFICULTIES.
 
     Returns:
         False if the window was closed, True otherwise.
     """
-    env, view = load_race(settings, len(players))
-    view.color_drones([player.color for player in players])
+    n_players = len(players)
+    env, view = load_race(settings, n_players + n_bots)
+    bots = [Bot(n_players + i, settings.control_freq, speed, env.sim.drone) for i in range(n_bots)]
+    taken = [player.color for player in players]
+    colors = taken + [c for c in PLAYER_COLORS.values() if c not in taken][:n_bots]
+    view.color_drones(colors)
+    names = [player.name for player in players] + [f"Bot {i + 1}" for i in range(n_bots)]
     try:
         hints = [("forward", "Retry"), ("back", "Lobby")]
         while True:
-            result = race(menu_input, settings, env, view, players)
+            result = race(menu_input, settings, env, view, players, bots)
             if result.status != "finished":
                 return result.status == "quit"
             lines = []
@@ -209,7 +236,7 @@ def multiplayer_race(menu_input: MenuInput, settings: Settings, players: list[Pl
                 finish = result.finish_times[drone]
                 time_text = "DNF" if np.isnan(finish) else format_time(finish)
                 place = ordinal(result.places[drone])
-                lines.append(f"{place}   {players[drone].name}   {time_text}")
+                lines.append(f"{place}   {names[drone]}   {time_text}")
             action = message_screen(menu_input, settings, "Results", lines, hints)
             if action != "forward":
                 return action == "back"
@@ -329,7 +356,11 @@ def setup_players(
 
 
 def choice_screen(
-    menu_input: MenuInput, settings: Settings, title: str, options: list[tuple[str, list[str], int]]
+    menu_input: MenuInput,
+    settings: Settings,
+    title: str,
+    options: Callable[[list[int]], list[tuple[str, list[str]]]],
+    chosen: list[int],
 ) -> tuple[str | None, list[int]]:
     """Let the player choose options until they go forward or back.
 
@@ -337,13 +368,15 @@ def choice_screen(
         menu_input: The input of the menus.
         settings: The settings of the game.
         title: The title of the screen.
-        options: The name, the possible values and the index of the current value of each option.
+        options: Returns the name and the possible values of each option for the chosen values,
+            e.g., fewer bots for more players. Chosen values beyond the possible ones move back.
+        chosen: The index of the current value of each option.
 
     Returns:
         The action "forward" or "back", or None if the window was closed, and the index of the
         chosen value of each option.
     """
-    chosen = [index for _, _, index in options]
+    chosen = chosen.copy()
     selected = 0
     hints = [("select", "Select"), ("change", "Change"), ("forward", "Continue"), ("back", "Back")]
     clock = pygame.time.Clock()
@@ -353,18 +386,17 @@ def choice_screen(
                 return None, chosen
             action = menu_input.action(event)
             if action in ("up", "down"):
-                selected = (selected + (1 if action == "down" else -1)) % len(options)
+                selected = (selected + (1 if action == "down" else -1)) % len(chosen)
             elif action in ("left", "right"):
-                step = 1 if action == "right" else -1
-                chosen[selected] = min(
-                    max(chosen[selected] + step, 0), len(options[selected][1]) - 1
-                )
+                chosen[selected] += 1 if action == "right" else -1
             elif action in ("forward", "back"):
                 return action, chosen
+            counts = [len(values) for _, values in options(chosen)]
+            chosen = [min(max(c, 0), n - 1) for c, n in zip(chosen, counts)]
         screen = pygame.display.get_surface()
         screen.fill(BACKGROUND)
         draw_title(screen, title)
-        rows = [(name, values[i]) for (name, values, _), i in zip(options, chosen)]
+        rows = [(name, values[c]) for (name, values), c in zip(options(chosen), chosen)]
         rows[selected] = (rows[selected][0], f"< {rows[selected][1]} >")
         draw_options(screen, rows, selected, [False] * len(rows))
         draw_hints(screen, hints, menu_input.device)
@@ -415,7 +447,7 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
         best_path = ghost_path(data_dir(), TRACK, settings.player_name)
         while True:
             best = load_run(best_path)
-            result = race(menu_input, settings, env, view, [player], best)
+            result = race(menu_input, settings, env, view, [player], ghost=best)
             if result.status != "finished":
                 return result.status == "quit"
             run = result.runs[0]

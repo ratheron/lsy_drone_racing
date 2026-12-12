@@ -1,6 +1,7 @@
 """The race of the game, in which one or more players fly the track, each in their own view.
 
-The race counts down, starts the clock at Go, and ends once all players finished. The drones step
+Bots can race along. The race counts down, starts the clock at Go, and ends once all players
+finished. The drones step
 at the control frequency by the clock, independent of the framerate. Players who finished watch
 the leading drone from behind.
 """
@@ -23,6 +24,7 @@ from lsy_drone_racing.game.records import Run
 from lsy_drone_racing.game.view import draw_arrow
 
 if TYPE_CHECKING:
+    from lsy_drone_racing.game.bots import Bot
     from lsy_drone_racing.game.env import GameEnv
     from lsy_drone_racing.game.menu import MenuInput
     from lsy_drone_racing.game.settings import Settings
@@ -71,6 +73,7 @@ def race(
     env: GameEnv,
     view: RaceView,
     players: list[Player],
+    bots: list[Bot] = (),
     ghost: Run | None = None,
 ) -> Result:
     """Race until all players finished, one of them quit, or the window closed.
@@ -78,9 +81,10 @@ def race(
     Args:
         menu_input: The input of the devices.
         settings: The settings of the game.
-        env: The race, whose first drones the players fly.
+        env: The race, whose first drones the players fly, and the next ones the bots.
         view: The view of the race.
         players: The players.
+        bots: The bots.
         ghost: A run that flies along as ghost in the first player's view, e.g., their best run.
             Each gate shows how far ahead or behind of it the first player is.
 
@@ -96,6 +100,8 @@ def race(
     yaws = R.from_quat(np.asarray(obs["quat"])).as_euler("xyz")[:, 2]
     for pilot, yaw in zip(pilots, yaws):
         pilot.reset(yaw)
+    for bot in bots:
+        bot.reset()
     idle = np.zeros((n_drones, 4), dtype=np.float32)
     idle[:, 2], idle[:, 3] = yaws, IDLE_THRUST * hover_thrust
     start_step = COUNTDOWN * freq
@@ -132,9 +138,14 @@ def race(
                 for i, (player, pilot) in enumerate(zip(players, pilots)):
                     gamepad = menu_input.gamepads.get(player.gamepad)
                     actions[i] = pilot.command(gamepad, np.asarray(obs["quat"][i]), player.keyboard)
+                for bot in bots:
+                    actions[bot.rank] = bot.command(obs)
             n_passed = np.asarray(obs["n_gates_passed"])[:n_players]
             obs, *_ = env.step(actions)
             step += 1
+            for bot in bots:
+                if env.respawned[bot.rank]:
+                    bot.reset()  # The bot plans from where it respawned
             if step >= start_step:
                 race_time = (step - start_step) / freq
                 for i in record.add(race_time, obs, n_passed):
