@@ -17,6 +17,8 @@ VOLUMES = list(range(0, 101, 10))  # Percent
 # Share of the drone's tilt at full stick by which the FPV camera tilts up. At 1, the camera looks
 # level when the drone flies forward at full stick
 CAMERA_TILTS = {"Forward": 0.0, "Medium": 0.5, "Max": 1.0}
+# What the sticks set: the tilt, the rotation rate like the acro mode of FPV drones, or the velocity
+CONTROL_MODES = ["Attitude", "Rate", "State"]
 MAX_NAME_LENGTH = 16
 
 
@@ -28,6 +30,7 @@ class Settings:
     control_freq: int = 50  # Hz at which the race reads the gamepads and steps the drones
     sim_freq: int = 500  # Hz of the physics simulation
     camera_tilt: str = "Forward"  # See CAMERA_TILTS
+    control_mode: str = "Attitude"  # See CONTROL_MODES
     fullscreen: bool = False
     resolution: tuple[int, int] = (1280, 720)  # Pixels of the window or the fullscreen mode
     framerate: int = 60
