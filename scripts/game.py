@@ -58,6 +58,7 @@ from lsy_drone_racing.game.settings import (
     settings_path,
 )
 from lsy_drone_racing.game.settings_menu import apply_video, settings_menu
+from lsy_drone_racing.game.sounds import SAMPLE_RATE
 from lsy_drone_racing.game.view import RaceView
 from lsy_drone_racing.utils import load_config
 
@@ -86,7 +87,13 @@ def main():
     vendor, renderer = opengl_gpu()
     logger.info(f"OpenGL renders on {renderer} ({vendor})")
     settings = load_settings(settings_path())
+    # The format of the sounds. SDL converts it for the audio device, so they keep their pitch
+    pygame.mixer.pre_init(SAMPLE_RATE, -16, 1, allowedchanges=0)
     pygame.init()
+    if not pygame.mixer.get_init():  # pygame.init leaves the mixer closed without audio device
+        logger.warning("No audio device, so the game plays without sound")
+        os.environ["SDL_AUDIODRIVER"] = "dummy"  # Takes the sounds and plays nothing
+        pygame.mixer.init()
     apply_video(settings)
     pygame.display.set_caption("Drone Racing")
     try:
