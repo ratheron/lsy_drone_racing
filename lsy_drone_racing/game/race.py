@@ -18,6 +18,7 @@ import pygame
 from crazyflow.dynamics import load_params
 from scipy.spatial.transform import Rotation as R
 
+from lsy_drone_racing.game.audio import RaceSounds
 from lsy_drone_racing.game.control import ControlThread
 from lsy_drone_racing.game.menu import draw_hints, font
 from lsy_drone_racing.game.pilot import TILT, Pilot, reset_held
@@ -112,6 +113,7 @@ def race(
     idle = np.zeros((n_drones, 4), dtype=np.float32)
     idle[:, 2], idle[:, 3] = yaws, IDLE_THRUST * hover_thrust
     controls = {c.rank: ControlThread(c, freq, idle[c.rank]) for c in [*pilots, *bots]}
+    sounds = RaceSounds(settings, n_drones, n_players)
     start_step = COUNTDOWN * freq
     record = Record(n_players)
     chase = [False] * n_players
@@ -141,14 +143,24 @@ def race(
             if n_steps > MAX_STEPS_PER_FRAME:
                 t_start += (n_steps - MAX_STEPS_PER_FRAME) / freq
                 n_steps = MAX_STEPS_PER_FRAME
+            # What happens in this frame's steps as (name, drone): "count" at 3, 2 and 1 and "go"
+            # without drone, and "gate", "crash" and "finish" (instead of the last gate) of a drone
+            events = []
             for _ in range(n_steps):
+                if step <= start_step and (start_step - step) % freq == 0:
+                    events.append(("go" if step == start_step else "count", None))
                 actions = idle.copy()
                 if step >= start_step:
                     for rank, control in controls.items():
                         actions[rank] = control.action()
                 n_passed = np.asarray(obs["n_gates_passed"])[:n_players]
+                prev = obs
                 obs = _numpy(env.step(actions)[0])
                 step += 1
+                sounds.engines(actions[:, 3] / thrust_max * np.isnan(env.finish_times))
+                for i in np.flatnonzero(obs["n_gates_passed"] > prev["n_gates_passed"]):
+                    events.append(("gate" if np.isnan(env.finish_times[i]) else "finish", i))
+                events += [("crash", i) for i in np.flatnonzero(env.respawned)]
                 for bot in bots:
                     if env.respawned[bot.rank]:
                         controls[bot.rank].reset()  # The bot plans from where it respawned
@@ -160,6 +172,7 @@ def race(
                             color = AHEAD if delta <= 0 else BEHIND
                             split = (race_time + SPLIT_TIME, f"{delta:+.2f}", color)
                 if not np.isnan(env.finish_times[:n_players]).any():
+                    sounds.play(events)  # The finish plays on over the results
                     return record.result("finished", env, places)
                 for i, player in enumerate(players):
                     held = reset_held(menu_input.gamepads.get(player.gamepad), player.keyboard)
@@ -174,6 +187,7 @@ def race(
                 if step >= start_step:
                     for control in controls.values():
                         control.observe(obs, step)
+            sounds.play(events)
 
             env.sync_render()
             places = _places(env, obs)
