@@ -14,8 +14,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-import time
-from typing import TYPE_CHECKING
 
 # Gamepad buttons go by their position on an XBOX controller, also on Nintendo controllers, whose
 # A and B are swapped
@@ -38,34 +36,29 @@ from lsy_drone_racing.game.menu import (
     BACKGROUND,
     UNSELECTED,
     MenuInput,
+    choice_screen,
     draw_hints,
     draw_lines,
-    draw_menu,
     draw_options,
     draw_subtitle,
     draw_title,
     font,
+    menu_screen,
+    message_screen,
+    text_screen,
 )
 from lsy_drone_racing.game.race import Player, format_time, ordinal, race, split_screen
 from lsy_drone_racing.game.records import add_finish, best_times, ghost_path, load_run, save_run
 from lsy_drone_racing.game.settings import (
-    CONTROL_FREQS,
-    FRAMERATES,
-    MAX_NAME_LENGTH,
-    PARTICLES,
-    SIM_FREQS,
-    VOLUMES,
     Settings,
     data_dir,
     load_settings,
     save_settings,
     settings_path,
 )
+from lsy_drone_racing.game.settings_menu import apply_video, settings_menu
 from lsy_drone_racing.game.view import RaceView
 from lsy_drone_racing.utils import load_config
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +78,6 @@ PLAYER_COLORS = {
     "Magenta": (240, 50, 230),
 }
 DRONES = ["Crazyflie 2.1 Brushless"]  # The sim has one drone model for all drones
-SETTINGS_MENU = ["Gameplay", "Video", "Audio"]
 
 
 def main():
@@ -359,55 +351,6 @@ def setup_players(
         clock.tick(settings.framerate)
 
 
-def choice_screen(
-    menu_input: MenuInput,
-    settings: Settings,
-    title: str,
-    options: Callable[[list[int]], list[tuple[str, list[str]]]],
-    chosen: list[int],
-) -> tuple[str | None, list[int]]:
-    """Let the player choose options until they go forward or back.
-
-    Args:
-        menu_input: The input of the menus.
-        settings: The settings of the game.
-        title: The title of the screen.
-        options: Returns the name and the possible values of each option for the chosen values,
-            e.g., fewer bots for more players. Chosen values beyond the possible ones move back.
-        chosen: The index of the current value of each option.
-
-    Returns:
-        The action "forward" or "back", or None if the window was closed, and the index of the
-        chosen value of each option.
-    """
-    chosen = chosen.copy()
-    selected = 0
-    hints = [("select", "Select"), ("change", "Change"), ("forward", "Continue"), ("back", "Back")]
-    clock = pygame.time.Clock()
-    while True:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                return None, chosen
-            action = menu_input.action(event)
-            if action in ("up", "down"):
-                selected = (selected + (1 if action == "down" else -1)) % len(chosen)
-            elif action in ("left", "right"):
-                chosen[selected] += 1 if action == "right" else -1
-            elif action in ("forward", "back"):
-                return action, chosen
-            counts = [len(values) for _, values in options(chosen)]
-            chosen = [min(max(c, 0), n - 1) for c, n in zip(chosen, counts)]
-        screen = pygame.display.get_surface()
-        screen.fill(BACKGROUND)
-        draw_title(screen, title)
-        rows = [(name, values[c]) for (name, values), c in zip(options(chosen), chosen)]
-        rows[selected] = (rows[selected][0], f"< {rows[selected][1]} >")
-        draw_options(screen, rows, selected, [False] * len(rows))
-        draw_hints(screen, hints, menu_input.device)
-        pygame.display.flip()
-        clock.tick(settings.framerate)
-
-
 def leaderboard(menu_input: MenuInput, settings: Settings) -> bool:
     """Show the best time of each player on the track, with the player highlighted.
 
@@ -476,105 +419,6 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
         env.close()
 
 
-def settings_menu(menu_input: MenuInput, settings: Settings) -> bool:
-    """Show the settings menus until the player goes back.
-
-    Returns:
-        False if the window was closed, True otherwise.
-    """
-    selected = 0
-    hints = [("select", "Select"), ("forward", "OK"), ("back", "Back")]
-    while True:
-        action, selected = menu_screen(
-            menu_input, settings, "Settings", SETTINGS_MENU, selected, hints
-        )
-        if action != "forward":
-            return action == "back"
-        if SETTINGS_MENU[selected] == "Gameplay" and not gameplay_settings(menu_input, settings):
-            return False
-        if SETTINGS_MENU[selected] == "Video" and not video_settings(menu_input, settings):
-            return False
-        if SETTINGS_MENU[selected] == "Audio" and not audio_settings(menu_input, settings):
-            return False
-
-
-def gameplay_settings(menu_input: MenuInput, settings: Settings) -> bool:
-    """Let the player change and save the gameplay settings.
-
-    Returns:
-        False if the window was closed, True otherwise.
-    """
-    control_freqs = [f"{f} Hz" for f in CONTROL_FREQS]
-    sim_freqs = [f"{f} Hz" for f in SIM_FREQS]
-    options = [
-        ("Player name", None, settings.player_name),
-        ("Control frequency", control_freqs, CONTROL_FREQS.index(settings.control_freq)),
-        ("Sim frequency", sim_freqs, SIM_FREQS.index(settings.sim_freq)),
-    ]
-
-    def apply(chosen: list[int | str]):
-        settings.player_name = chosen[0]
-        settings.control_freq = CONTROL_FREQS[chosen[1]]
-        settings.sim_freq = SIM_FREQS[chosen[2]]
-
-    return options_screen(menu_input, settings, "Gameplay", options, apply)
-
-
-def video_settings(menu_input: MenuInput, settings: Settings) -> bool:
-    """Let the player change, apply and save the video settings.
-
-    Returns:
-        False if the window was closed, True otherwise.
-    """
-    # The display's fullscreen modes, which also make good window sizes
-    resolutions = sorted(set(pygame.display.list_modes()) | {settings.resolution}, reverse=True)
-    sizes = [f"{w} x {h}" for w, h in resolutions]
-    options = [
-        ("Window", ["Windowed", "Fullscreen"], int(settings.fullscreen)),
-        ("Resolution", sizes, resolutions.index(settings.resolution)),
-        ("Framerate", [f"{f} fps" for f in FRAMERATES], FRAMERATES.index(settings.framerate)),
-        ("Particles", PARTICLES, PARTICLES.index(settings.particles)),
-    ]
-
-    def apply(chosen: list[int]):
-        settings.fullscreen = chosen[0] == 1
-        settings.resolution = resolutions[chosen[1]]
-        settings.framerate = FRAMERATES[chosen[2]]
-        settings.particles = PARTICLES[chosen[3]]
-        apply_video(settings)
-
-    return options_screen(menu_input, settings, "Video", options, apply)
-
-
-def audio_settings(menu_input: MenuInput, settings: Settings) -> bool:
-    """Let the player change and save the volumes.
-
-    Returns:
-        False if the window was closed, True otherwise.
-    """
-    percent = [f"{v} %" for v in VOLUMES]
-    options = [
-        ("Master", percent, VOLUMES.index(settings.master_volume)),
-        ("Drones", percent, VOLUMES.index(settings.drone_volume)),
-        ("Music", percent, VOLUMES.index(settings.music_volume)),
-        ("Effects", percent, VOLUMES.index(settings.effects_volume)),
-    ]
-
-    def apply(chosen: list[int]):
-        settings.master_volume = VOLUMES[chosen[0]]
-        settings.drone_volume = VOLUMES[chosen[1]]
-        settings.music_volume = VOLUMES[chosen[2]]
-        settings.effects_volume = VOLUMES[chosen[3]]
-
-    return options_screen(menu_input, settings, "Audio", options, apply)
-
-
-def apply_video(settings: Settings):
-    """Open the window, or change it, in the resolution and window mode of the settings."""
-    flags = pygame.FULLSCREEN if settings.fullscreen else pygame.RESIZABLE
-    pygame.display.set_mode(settings.resolution, flags)
-
-
 def opengl_gpu() -> tuple[str, str]:
     """Return the vendor and the name of the GPU that MuJoCo renders with."""
     context = mujoco.GLContext(1, 1)
@@ -583,198 +427,6 @@ def opengl_gpu() -> tuple[str, str]:
         return GL.glGetString(GL.GL_VENDOR).decode(), GL.glGetString(GL.GL_RENDERER).decode()
     finally:
         context.free()
-
-
-def menu_screen(
-    menu_input: MenuInput,
-    settings: Settings,
-    title: str,
-    items: list[str],
-    selected: int,
-    hints: list[tuple[str, str]],
-    subtitle: str = "",
-) -> tuple[str | None, int]:
-    """Show a menu until the player goes forward or back.
-
-    Args:
-        menu_input: The input of the menus.
-        settings: The settings of the game.
-        title: The title of the menu.
-        items: The menu items.
-        selected: The item selected at first.
-        hints: What the actions do. Back only works if it is in the hints.
-        subtitle: A line below the title.
-
-    Returns:
-        The action "forward" or "back", or None if the window was closed, and the selected item.
-    """
-    clock = pygame.time.Clock()
-    while True:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                return None, selected
-            action = menu_input.action(event)
-            if action in ("up", "down"):
-                selected = (selected + (1 if action == "down" else -1)) % len(items)
-            elif action in [a for a, _ in hints]:
-                return action, selected
-        screen = pygame.display.get_surface()
-        screen.fill(BACKGROUND)
-        draw_title(screen, title)
-        draw_subtitle(screen, subtitle)
-        draw_menu(screen, items, selected)
-        draw_hints(screen, hints, menu_input.device)
-        pygame.display.flip()
-        clock.tick(settings.framerate)
-
-
-def options_screen(
-    menu_input: MenuInput,
-    settings: Settings,
-    title: str,
-    options: list[tuple[str, list[str] | None, int | str]],
-    apply: Callable[[list[int | str]], None],
-) -> bool:
-    """Let the player change options, and apply and save them when they confirm.
-
-    Going back drops the changes that the player did not confirm.
-
-    Args:
-        menu_input: The input of the menus.
-        settings: The settings of the game.
-        title: The title of the screen.
-        options: The name, the possible values and the index of the current value of each option.
-            Text options have None as values and their text as current value. The player types
-            them on the keyboard.
-        apply: Applies the chosen value index, or text, of each option to the settings.
-
-    Returns:
-        False if the window was closed, True otherwise.
-    """
-    saved = [value for _, _, value in options]
-    chosen = saved.copy()
-    selected = 0
-    clock = pygame.time.Clock()
-    while True:
-        values = options[selected][1]
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                return False
-            action = menu_input.action(event)
-            if action in ("up", "down"):
-                selected = (selected + (1 if action == "down" else -1)) % len(options)
-                values = options[selected][1]
-            elif action in ("left", "right") and values is not None:
-                step = 1 if action == "right" else -1
-                chosen[selected] = min(max(chosen[selected] + step, 0), len(values) - 1)
-            elif action == "forward" and values is None:
-                text = text_screen(menu_input, settings, options[selected][0], chosen[selected])
-                if text is None:
-                    return False
-                chosen[selected] = text
-            if action == "forward" and chosen != saved:
-                apply(chosen)
-                save_settings(settings, settings_path())
-                saved = chosen.copy()
-            elif action == "back":
-                return True
-        unsaved = [c != s for c, s in zip(chosen, saved)]
-        hints = [("select", "Select")]
-        hints += [("forward", "Edit")] if values is None else [("change", "Change")]
-        hints += [("forward", "Save")] if any(unsaved) else []
-        hints += [("back", "Back")]
-        screen = pygame.display.get_surface()
-        screen.fill(BACKGROUND)
-        draw_title(screen, title)
-        rows = [(name, c if v is None else v[c]) for (name, v, _), c in zip(options, chosen)]
-        if values is not None:  # Arrows show that left and right change the value
-            rows[selected] = (rows[selected][0], f"< {rows[selected][1]} >")
-        draw_options(screen, rows, selected, unsaved)
-        draw_hints(screen, hints, menu_input.device)
-        pygame.display.flip()
-        clock.tick(settings.framerate)
-
-
-def text_screen(menu_input: MenuInput, settings: Settings, title: str, text: str) -> str | None:
-    """Let the player type a text on the keyboard, e.g., their name.
-
-    Args:
-        menu_input: The input of the menus.
-        settings: The settings of the game.
-        title: The title of the screen.
-        text: The text so far. Escape keeps it.
-
-    Returns:
-        The typed text, which is not empty, or None if the window was closed.
-    """
-    typed = text
-    clock = pygame.time.Clock()
-    pygame.key.start_text_input()
-    try:
-        while True:
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    return None
-                menu_input.action(event)  # Keeps track of gamepads that come and go
-                if event.type == pygame.TEXTINPUT:
-                    typed = (typed + event.text)[:MAX_NAME_LENGTH]
-                elif event.type != pygame.KEYDOWN:
-                    continue
-                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and typed.strip():
-                    return typed.strip()
-                elif event.key == pygame.K_BACKSPACE:
-                    typed = typed[:-1]
-                elif event.key == pygame.K_ESCAPE and text:
-                    return text
-            screen = pygame.display.get_surface()
-            screen.fill(BACKGROUND)
-            draw_title(screen, title)
-            cursor = "_" if int(time.perf_counter() * 2) % 2 else " "
-            draw_lines(screen, [typed + cursor])
-            hints = [("forward", "Save"), ("back", "Delete")] + (
-                [("cancel", "Cancel")] if text else []
-            )
-            draw_hints(screen, hints, "keyboard")  # Typing needs the keyboard
-            pygame.display.flip()
-            clock.tick(settings.framerate)
-    finally:
-        pygame.key.stop_text_input()
-
-
-def message_screen(
-    menu_input: MenuInput,
-    settings: Settings,
-    title: str,
-    lines: list[str],
-    hints: list[tuple[str, str]],
-) -> str | None:
-    """Show a message until the player presses one of the hinted actions.
-
-    Args:
-        menu_input: The input of the menus.
-        settings: The settings of the game.
-        title: The title of the screen.
-        lines: The lines of the message.
-        hints: The actions that end the message, "forward" or "back", with what they do.
-
-    Returns:
-        The action that ended the message, or None if the window was closed.
-    """
-    clock = pygame.time.Clock()
-    while True:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                return None
-            action = menu_input.action(event)
-            if action in [a for a, _ in hints]:
-                return action
-        screen = pygame.display.get_surface()
-        screen.fill(BACKGROUND)
-        draw_title(screen, title)
-        draw_lines(screen, lines)
-        draw_hints(screen, hints, menu_input.device)
-        pygame.display.flip()
-        clock.tick(settings.framerate)
 
 
 if __name__ == "__main__":

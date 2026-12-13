@@ -10,9 +10,18 @@ from __future__ import annotations
 
 import functools
 import logging
+import time
+from typing import TYPE_CHECKING
 
 import pygame
 import pygame._sdl2.controller as sdl_controller
+
+from lsy_drone_racing.game.settings import MAX_NAME_LENGTH, save_settings, settings_path
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from lsy_drone_racing.game.settings import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +111,247 @@ class MenuInput:
             logger.warning(f"SDL does not know the layout of gamepad {joystick.get_name()}")
             return
         self.gamepads[joystick.get_instance_id()] = sdl_controller.Controller(index)
+
+
+def menu_screen(
+    menu_input: MenuInput,
+    settings: Settings,
+    title: str,
+    items: list[str],
+    selected: int,
+    hints: list[tuple[str, str]],
+    subtitle: str = "",
+) -> tuple[str | None, int]:
+    """Show a menu until the player goes forward or back.
+
+    Args:
+        menu_input: The input of the menus.
+        settings: The settings of the game.
+        title: The title of the menu.
+        items: The menu items.
+        selected: The item selected at first.
+        hints: What the actions do. Back only works if it is in the hints.
+        subtitle: A line below the title.
+
+    Returns:
+        The action "forward" or "back", or None if the window was closed, and the selected item.
+    """
+    clock = pygame.time.Clock()
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None, selected
+            action = menu_input.action(event)
+            if action in ("up", "down"):
+                selected = (selected + (1 if action == "down" else -1)) % len(items)
+            elif action in [a for a, _ in hints]:
+                return action, selected
+        screen = pygame.display.get_surface()
+        screen.fill(BACKGROUND)
+        draw_title(screen, title)
+        draw_subtitle(screen, subtitle)
+        draw_menu(screen, items, selected)
+        draw_hints(screen, hints, menu_input.device)
+        pygame.display.flip()
+        clock.tick(settings.framerate)
+
+
+def choice_screen(
+    menu_input: MenuInput,
+    settings: Settings,
+    title: str,
+    options: Callable[[list[int]], list[tuple[str, list[str]]]],
+    chosen: list[int],
+) -> tuple[str | None, list[int]]:
+    """Let the player choose options until they go forward or back.
+
+    Args:
+        menu_input: The input of the menus.
+        settings: The settings of the game.
+        title: The title of the screen.
+        options: Returns the name and the possible values of each option for the chosen values,
+            e.g., fewer bots for more players. Chosen values beyond the possible ones move back.
+        chosen: The index of the current value of each option.
+
+    Returns:
+        The action "forward" or "back", or None if the window was closed, and the index of the
+        chosen value of each option.
+    """
+    chosen = chosen.copy()
+    selected = 0
+    hints = [("select", "Select"), ("change", "Change"), ("forward", "Continue"), ("back", "Back")]
+    clock = pygame.time.Clock()
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None, chosen
+            action = menu_input.action(event)
+            if action in ("up", "down"):
+                selected = (selected + (1 if action == "down" else -1)) % len(chosen)
+            elif action in ("left", "right"):
+                chosen[selected] += 1 if action == "right" else -1
+            elif action in ("forward", "back"):
+                return action, chosen
+            counts = [len(values) for _, values in options(chosen)]
+            chosen = [min(max(c, 0), n - 1) for c, n in zip(chosen, counts)]
+        screen = pygame.display.get_surface()
+        screen.fill(BACKGROUND)
+        draw_title(screen, title)
+        rows = [(name, values[c]) for (name, values), c in zip(options(chosen), chosen)]
+        rows[selected] = (rows[selected][0], f"< {rows[selected][1]} >")
+        draw_options(screen, rows, selected, [False] * len(rows))
+        draw_hints(screen, hints, menu_input.device)
+        pygame.display.flip()
+        clock.tick(settings.framerate)
+
+
+def options_screen(
+    menu_input: MenuInput,
+    settings: Settings,
+    title: str,
+    options: list[tuple[str, list[str] | None, int | str]],
+    apply: Callable[[list[int | str]], None],
+) -> bool:
+    """Let the player change options, and apply and save them when they confirm.
+
+    Going back drops the changes that the player did not confirm.
+
+    Args:
+        menu_input: The input of the menus.
+        settings: The settings of the game.
+        title: The title of the screen.
+        options: The name, the possible values and the index of the current value of each option.
+            Text options have None as values and their text as current value. The player types
+            them on the keyboard.
+        apply: Applies the chosen value index, or text, of each option to the settings.
+
+    Returns:
+        False if the window was closed, True otherwise.
+    """
+    saved = [value for _, _, value in options]
+    chosen = saved.copy()
+    selected = 0
+    clock = pygame.time.Clock()
+    while True:
+        values = options[selected][1]
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            action = menu_input.action(event)
+            if action in ("up", "down"):
+                selected = (selected + (1 if action == "down" else -1)) % len(options)
+                values = options[selected][1]
+            elif action in ("left", "right") and values is not None:
+                step = 1 if action == "right" else -1
+                chosen[selected] = min(max(chosen[selected] + step, 0), len(values) - 1)
+            elif action == "forward" and values is None:
+                text = text_screen(menu_input, settings, options[selected][0], chosen[selected])
+                if text is None:
+                    return False
+                chosen[selected] = text
+            if action == "forward" and chosen != saved:
+                apply(chosen)
+                save_settings(settings, settings_path())
+                saved = chosen.copy()
+            elif action == "back":
+                return True
+        unsaved = [c != s for c, s in zip(chosen, saved)]
+        hints = [("select", "Select")]
+        hints += [("forward", "Edit")] if values is None else [("change", "Change")]
+        hints += [("forward", "Save")] if any(unsaved) else []
+        hints += [("back", "Back")]
+        screen = pygame.display.get_surface()
+        screen.fill(BACKGROUND)
+        draw_title(screen, title)
+        rows = [(name, c if v is None else v[c]) for (name, v, _), c in zip(options, chosen)]
+        if values is not None:  # Arrows show that left and right change the value
+            rows[selected] = (rows[selected][0], f"< {rows[selected][1]} >")
+        draw_options(screen, rows, selected, unsaved)
+        draw_hints(screen, hints, menu_input.device)
+        pygame.display.flip()
+        clock.tick(settings.framerate)
+
+
+def text_screen(menu_input: MenuInput, settings: Settings, title: str, text: str) -> str | None:
+    """Let the player type a text on the keyboard, e.g., their name.
+
+    Args:
+        menu_input: The input of the menus.
+        settings: The settings of the game.
+        title: The title of the screen.
+        text: The text so far. Escape keeps it.
+
+    Returns:
+        The typed text, which is not empty, or None if the window was closed.
+    """
+    typed = text
+    clock = pygame.time.Clock()
+    pygame.key.start_text_input()
+    try:
+        while True:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    return None
+                menu_input.action(event)  # Keeps track of gamepads that come and go
+                if event.type == pygame.TEXTINPUT:
+                    typed = (typed + event.text)[:MAX_NAME_LENGTH]
+                elif event.type != pygame.KEYDOWN:
+                    continue
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and typed.strip():
+                    return typed.strip()
+                elif event.key == pygame.K_BACKSPACE:
+                    typed = typed[:-1]
+                elif event.key == pygame.K_ESCAPE and text:
+                    return text
+            screen = pygame.display.get_surface()
+            screen.fill(BACKGROUND)
+            draw_title(screen, title)
+            cursor = "_" if int(time.perf_counter() * 2) % 2 else " "
+            draw_lines(screen, [typed + cursor])
+            hints = [("forward", "Save"), ("back", "Delete")] + (
+                [("cancel", "Cancel")] if text else []
+            )
+            draw_hints(screen, hints, "keyboard")  # Typing needs the keyboard
+            pygame.display.flip()
+            clock.tick(settings.framerate)
+    finally:
+        pygame.key.stop_text_input()
+
+
+def message_screen(
+    menu_input: MenuInput,
+    settings: Settings,
+    title: str,
+    lines: list[str],
+    hints: list[tuple[str, str]],
+) -> str | None:
+    """Show a message until the player presses one of the hinted actions.
+
+    Args:
+        menu_input: The input of the menus.
+        settings: The settings of the game.
+        title: The title of the screen.
+        lines: The lines of the message.
+        hints: The actions that end the message, "forward" or "back", with what they do.
+
+    Returns:
+        The action that ended the message, or None if the window was closed.
+    """
+    clock = pygame.time.Clock()
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+            action = menu_input.action(event)
+            if action in [a for a, _ in hints]:
+                return action
+        screen = pygame.display.get_surface()
+        screen.fill(BACKGROUND)
+        draw_title(screen, title)
+        draw_lines(screen, lines)
+        draw_hints(screen, hints, menu_input.device)
+        pygame.display.flip()
+        clock.tick(settings.framerate)
 
 
 @functools.cache
