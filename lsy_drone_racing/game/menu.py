@@ -324,6 +324,7 @@ def message_screen(
     title: str,
     lines: list[str],
     hints: list[tuple[str, str]],
+    colors: list[tuple[int, int, int] | str] | None = None,
 ) -> str | None:
     """Show a message until the player presses one of the hinted actions.
 
@@ -333,6 +334,7 @@ def message_screen(
         title: The title of the screen.
         lines: The lines of the message.
         hints: The actions that end the message, "forward" or "back", with what they do.
+        colors: The color of each line, or None for white lines.
 
     Returns:
         The action that ended the message, or None if the window was closed.
@@ -348,7 +350,7 @@ def message_screen(
         screen = pygame.display.get_surface()
         screen.fill(BACKGROUND)
         draw_title(screen, title)
-        draw_lines(screen, lines)
+        draw_lines(screen, lines, colors=colors)
         draw_hints(screen, hints, menu_input.device)
         pygame.display.flip()
         clock.tick(settings.framerate)
@@ -400,13 +402,22 @@ def draw_options(
         screen.blit(text, text.get_rect(midleft=(center + option_font.size("  ")[0], y)))
 
 
-def draw_lines(screen: pygame.Surface, lines: list[str], highlight: int | None = None):
-    """Draw lines of text centered on the screen, with the line at index highlight highlighted."""
+def draw_lines(
+    screen: pygame.Surface,
+    lines: list[str],
+    highlight: int | None = None,
+    colors: list[tuple[int, int, int] | str] | None = None,
+):
+    """Draw lines of text centered on the screen, with the line at index highlight highlighted.
+
+    Lines are white unless colors gives the color of each line.
+    """
     line_font = font(screen.get_height() // 20)
     spacing = line_font.get_linesize() * 1.3
     top = screen.get_height() * 0.55 - spacing * (len(lines) - 1) / 2
-    for i, line in enumerate(lines):
-        text = line_font.render(line, True, SELECTED if i == highlight else "white")
+    colors = colors or ["white"] * len(lines)
+    for i, (line, color) in enumerate(zip(lines, colors, strict=True)):
+        text = line_font.render(line, True, SELECTED if i == highlight else color)
         screen.blit(text, text.get_rect(center=(screen.get_width() // 2, top + i * spacing)))
 
 

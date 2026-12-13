@@ -44,6 +44,7 @@ IDLE_THRUST = 0.9  # Share of the hover thrust before the start, which spins up 
 MAX_STEPS_PER_FRAME = 5
 SPLIT_TIME = 2.0  # s that the time difference to the ghost stays on screen after each gate
 AHEAD, BEHIND, ORANGE = (90, 220, 90), (255, 90, 90), (255, 140, 0)
+PLACE_COLORS = {1: (255, 215, 0), 2: (192, 192, 192), 3: (205, 127, 50)}  # Gold, silver, bronze
 CONTROL_HINTS = [("thrust", "Thrust"), ("yaw", "Yaw"), ("tilt", "Roll and pitch")]
 CONTROL_HINTS += [("reset", "Hold to reset"), ("camera", "Camera"), ("quit", "Quit")]
 
@@ -197,17 +198,19 @@ def race(
                 panel.blit(pygame.image.frombuffer(image, panel.get_size(), "RGB"), (0, 0))
                 width, height = panel.get_size()
                 small, big = font(height // 16), font(height // 3)
-                place = f"{ordinal(places[i])}   " if n_drones > 1 else ""
+                topleft = (16, 16)  # Where the status starts, right of the place
+                if n_drones > 1:
+                    color = PLACE_COLORS.get(places[i], "white")
+                    place = _label(panel, small, f"{ordinal(places[i])}   ", color, topleft=topleft)
+                    topleft = place.topright
                 if finished:
                     finish = format_time(env.finish_times[i] - COUNTDOWN)
-                    _label(
-                        panel, small, f"{place}{player.name} finished in {finish}", topleft=(16, 16)
-                    )
+                    _label(panel, small, f"{player.name} finished in {finish}", topleft=topleft)
                     continue
                 lap, gate = n_passed // n_gates + 1, n_passed % n_gates + 1
                 n_laps = len(gate_sequence) // n_gates
-                status = f"{place}{player.name}   Lap {lap}/{n_laps}   Gate {gate}/{n_gates}"
-                _label(panel, small, status, topleft=(16, 16))
+                status = f"{player.name}   Lap {lap}/{n_laps}   Gate {gate}/{n_gates}"
+                _label(panel, small, status, topleft=topleft)
                 clock_label = _label(
                     panel, small, format_time(race_time), topright=(width - 16, 16)
                 )
