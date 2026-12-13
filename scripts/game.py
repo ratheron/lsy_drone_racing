@@ -47,7 +47,14 @@ from lsy_drone_racing.game.menu import (
     message_screen,
     text_screen,
 )
-from lsy_drone_racing.game.race import Player, format_time, ordinal, race, split_screen
+from lsy_drone_racing.game.race import (
+    PLACE_COLORS,
+    Player,
+    format_time,
+    ordinal,
+    race,
+    split_screen,
+)
 from lsy_drone_racing.game.records import add_finish, best_times, ghost_path, load_run, save_run
 from lsy_drone_racing.game.settings import (
     CAMERA_TILTS,
@@ -228,13 +235,14 @@ def multiplayer_race(
             result = race(menu_input, settings, env, view, players, bots)
             if result.status != "finished":
                 return result.status == "quit"
-            lines = []
+            lines, colors = [], []
             for drone in np.argsort(result.places):
                 finish = result.finish_times[drone]
                 time_text = "DNF" if np.isnan(finish) else format_time(finish)
                 place = ordinal(result.places[drone])
                 lines.append(f"{place}   {names[drone]}   {time_text}")
-            action = message_screen(menu_input, settings, "Results", lines, hints)
+                colors.append(PLACE_COLORS.get(result.places[drone], "white"))
+            action = message_screen(menu_input, settings, "Results", lines, hints, colors)
             if action != "forward":
                 return action == "back"
     finally:
