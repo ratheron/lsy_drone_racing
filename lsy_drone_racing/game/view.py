@@ -35,6 +35,8 @@ class RaceView:
         model = env.sim.mj_model
         self.gate_ids = [model.body(f"gate:{i}").id for i in range(len(env.track.gates))]
         self.drone_ids = [model.body(f"drone:{i}").id for i in range(env.sim.n_drones)]
+        self.fpv_ids = [model.camera(f"fpv_cam:{i}").id for i in range(env.sim.n_drones)]
+        self.fpv_quats = model.cam_quat[self.fpv_ids].copy()  # Looking straight ahead
         # The gate check counts a larger opening, whose highlight would overlap the boards
         opening = GATE_OPENING * env.track.get("gate_scale", 1.0)
         self.highlight_size = np.array([0.005, opening / 2, opening / 2])
@@ -55,6 +57,14 @@ class RaceView:
                 drone = int(body.rsplit(":", 1)[1])
                 model.geom_matid[geom] = -1
                 model.geom_rgba[geom] = [*(np.array(colors[drone]) / 255), 1.0]
+
+    def tilt_cameras(self, tilts: list[float]):
+        """Tilt the FPV cameras of the first drones up by an angle in rad each, e.g., per player."""
+        model = self.env.sim.mj_model
+        for camera, quat, tilt in zip(self.fpv_ids, self.fpv_quats, tilts):
+            # Up turns about the drone's y axis, which points left, by a negative angle
+            rotation = R.from_euler("y", -tilt) * R.from_quat(quat, scalar_first=True)
+            model.cam_quat[camera] = rotation.as_quat(scalar_first=True)
 
     def render(
         self,

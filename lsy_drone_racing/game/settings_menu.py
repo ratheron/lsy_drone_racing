@@ -7,7 +7,14 @@ from typing import TYPE_CHECKING
 import pygame
 
 from lsy_drone_racing.game.menu import menu_screen, options_screen
-from lsy_drone_racing.game.settings import CONTROL_FREQS, FRAMERATES, PARTICLES, SIM_FREQS, VOLUMES
+from lsy_drone_racing.game.settings import (
+    CAMERA_TILTS,
+    CONTROL_FREQS,
+    FRAMERATES,
+    PARTICLES,
+    SIM_FREQS,
+    VOLUMES,
+)
 
 if TYPE_CHECKING:
     from lsy_drone_racing.game.menu import MenuInput
@@ -50,12 +57,14 @@ def gameplay_settings(menu_input: MenuInput, settings: Settings) -> bool:
         ("Player name", None, settings.player_name),
         ("Control frequency", control_freqs, CONTROL_FREQS.index(settings.control_freq)),
         ("Sim frequency", sim_freqs, SIM_FREQS.index(settings.sim_freq)),
+        ("Camera tilt", list(CAMERA_TILTS), list(CAMERA_TILTS).index(settings.camera_tilt)),
     ]
 
     def apply(chosen: list[int | str]):
         settings.player_name = chosen[0]
         settings.control_freq = CONTROL_FREQS[chosen[1]]
         settings.sim_freq = SIM_FREQS[chosen[2]]
+        settings.camera_tilt = list(CAMERA_TILTS)[chosen[3]]
 
     return options_screen(menu_input, settings, "Gameplay", options, apply)
 

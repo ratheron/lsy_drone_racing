@@ -50,6 +50,7 @@ from lsy_drone_racing.game.menu import (
 from lsy_drone_racing.game.race import Player, format_time, ordinal, race, split_screen
 from lsy_drone_racing.game.records import add_finish, best_times, ghost_path, load_run, save_run
 from lsy_drone_racing.game.settings import (
+    CAMERA_TILTS,
     Settings,
     data_dir,
     load_settings,
@@ -259,11 +260,11 @@ def load_race(settings: Settings, n_drones: int) -> tuple[GameEnv, RaceView]:
 def setup_players(
     menu_input: MenuInput, settings: Settings, n_players: int
 ) -> tuple[str | None, list[Player]]:
-    """Let each player join with their gamepad or the keyboard, and pick a color and a drone.
+    """Let each player join with their gamepad or the keyboard, and pick a color and camera tilt.
 
-    The screen splits into a view per player. A or Enter joins, left and right pick, A or Enter
-    gets ready, and B or Backspace undoes. The race starts once all players are ready. A device
-    that has not joined goes back with B or Backspace.
+    The screen splits into a view per player. A or Enter joins, up and down select color or camera
+    tilt, left and right change it, A or Enter gets ready, and B or Backspace undoes. The race
+    starts once all players are ready. A device that has not joined goes back with B or Backspace.
 
     Returns:
         "forward" and the players once all are ready, "back" if a player went back, or None if the
@@ -271,6 +272,9 @@ def setup_players(
     """
     devices: list[int | str | None] = [None] * n_players  # The device of each view
     colors = [0] * n_players  # Index in PLAYER_COLORS
+    tilt_names = list(CAMERA_TILTS)
+    tilts = [tilt_names.index(settings.camera_tilt)] * n_players  # Index in CAMERA_TILTS
+    selected = [0] * n_players  # 0 if the player changes the color, 1 for the camera tilt
     ready = [False] * n_players
     names = [settings.player_name] + [f"Player {i + 1}" for i in range(1, n_players)]
     color_names = list(PLAYER_COLORS)
@@ -295,9 +299,13 @@ def setup_players(
                     colors[i] = next(c for c in range(len(color_names)) if c not in taken)
                 continue
             i = devices.index(device)
-            if action in ("left", "right") and not ready[i]:
+            step = 1 if action == "right" else -1
+            if action in ("up", "down") and not ready[i]:
+                selected[i] = 1 - selected[i]
+            elif action in ("left", "right") and not ready[i] and selected[i] == 1:
+                tilts[i] = min(max(tilts[i] + step, 0), len(tilt_names) - 1)
+            elif action in ("left", "right") and not ready[i]:
                 taken = {colors[j] for j in range(n_players) if devices[j] is not None and j != i}
-                step = 1 if action == "right" else -1
                 colors[i] = (colors[i] + step) % len(color_names)
                 while colors[i] in taken:  # Each player has their own color
                     colors[i] = (colors[i] + step) % len(color_names)
@@ -314,6 +322,7 @@ def setup_players(
                     PLAYER_COLORS[color_names[colors[i]]],
                     None if devices[i] == "keyboard" else devices[i],
                     devices[i] == "keyboard",
+                    tilt_names[tilts[i]],
                 )
                 for i in range(n_players)
             ]
@@ -336,16 +345,18 @@ def setup_players(
                 draw_lines(panel, ["Ready!"], highlight=0)
                 hints = [("back", "Not ready")]
             else:
-                draw_options(
-                    panel,
-                    [("Color", f"< {color_names[colors[i]]} >"), ("Drone", DRONES[0])],
-                    0,
-                    [False, False],
-                )
+                rows = [
+                    ("Color", color_names[colors[i]]),
+                    ("Camera tilt", tilt_names[tilts[i]]),
+                    ("Drone", DRONES[0]),
+                ]
+                rows[selected[i]] = (rows[selected[i]][0], f"< {rows[selected[i]][1]} >")
+                draw_options(panel, rows, selected[i], [False] * len(rows))
                 pygame.draw.circle(
                     panel, color, (panel.get_width() // 2, size * 3 // 10), size // 14
                 )
-                hints = [("change", "Color"), ("forward", "Ready"), ("back", "Leave")]
+                hints = [("select", "Select"), ("change", "Change"), ("forward", "Ready")]
+                hints += [("back", "Leave")]
             draw_hints(panel, hints, "keyboard" if device == "keyboard" else "gamepad")
         pygame.display.flip()
         clock.tick(settings.framerate)
@@ -388,7 +399,7 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
     env, view = load_race(settings, 1)
     gamepad = menu_input.gamepad  # Players fly with the first gamepad and the keyboard
     gamepad_id = None if gamepad is None else gamepad.as_joystick().get_instance_id()
-    player = Player(settings.player_name, (255, 255, 255), gamepad_id, keyboard=True)
+    player = Player(settings.player_name, (255, 255, 255), gamepad_id, True, settings.camera_tilt)
     try:
         hints = [("select", "Select"), ("forward", "OK")]
         best_path = ghost_path(data_dir(), TRACK, settings.player_name)

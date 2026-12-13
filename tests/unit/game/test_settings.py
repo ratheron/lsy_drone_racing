@@ -12,6 +12,7 @@ def test_settings_round_trip(tmp_path: Path):
     settings = Settings(
         control_freq=100,
         sim_freq=1000,
+        camera_tilt="Max",
         fullscreen=True,
         resolution=(1920, 1080),
         framerate=144,

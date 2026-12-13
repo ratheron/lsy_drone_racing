@@ -20,8 +20,9 @@ from scipy.spatial.transform import Rotation as R
 
 from lsy_drone_racing.game.control import ControlThread
 from lsy_drone_racing.game.menu import draw_hints, font
-from lsy_drone_racing.game.pilot import Pilot, reset_held
+from lsy_drone_racing.game.pilot import TILT, Pilot, reset_held
 from lsy_drone_racing.game.records import Run
+from lsy_drone_racing.game.settings import CAMERA_TILTS
 from lsy_drone_racing.game.view import draw_arrow
 
 if TYPE_CHECKING:
@@ -55,6 +56,7 @@ class Player:
     color: tuple[int, int, int]
     gamepad: int | None  # Instance id of the player's gamepad
     keyboard: bool  # Whether the player flies with the keyboard
+    camera_tilt: str  # See CAMERA_TILTS
 
     def uses(self, device: int | str) -> bool:
         """Return whether the player flies with a device, "keyboard" or a gamepad instance id."""
@@ -104,6 +106,7 @@ def race(
         Pilot(i, menu_input.gamepads, player.gamepad, player.keyboard, hover_thrust, thrust_max)
         for i, player in enumerate(players)
     ]
+    view.tilt_cameras([CAMERA_TILTS[player.camera_tilt] * TILT for player in players])
     obs = _numpy(env.reset()[0])
     yaws = R.from_quat(obs["quat"]).as_euler("xyz")[:, 2]
     idle = np.zeros((n_drones, 4), dtype=np.float32)

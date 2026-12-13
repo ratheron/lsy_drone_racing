@@ -14,6 +14,9 @@ assert all(sim % control == 0 for sim in SIM_FREQS for control in CONTROL_FREQS)
 FRAMERATES = [30, 60, 90, 120, 144, 240]
 PARTICLES = ["Off", "Low", "High"]
 VOLUMES = list(range(0, 101, 10))  # Percent
+# Share of the drone's tilt at full stick by which the FPV camera tilts up. At 1, the camera looks
+# level when the drone flies forward at full stick
+CAMERA_TILTS = {"Forward": 0.0, "Medium": 0.5, "Max": 1.0}
 MAX_NAME_LENGTH = 16
 
 
@@ -24,6 +27,7 @@ class Settings:
     player_name: str = ""  # The game asks for it at the first start
     control_freq: int = 50  # Hz at which the race reads the gamepads and steps the drones
     sim_freq: int = 500  # Hz of the physics simulation
+    camera_tilt: str = "Forward"  # See CAMERA_TILTS
     fullscreen: bool = False
     resolution: tuple[int, int] = (1280, 720)  # Pixels of the window or the fullscreen mode
     framerate: int = 60
