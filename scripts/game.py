@@ -18,6 +18,8 @@ import sys
 # Gamepad buttons go by their position on an XBOX controller, also on Nintendo controllers, whose
 # A and B are swapped
 os.environ.setdefault("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0")
+# Gamepads keep working when another window has the focus, e.g., a terminal
+os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
 # SDL would draw the window with OpenGL, which breaks once MuJoCo's renderer switches the OpenGL
 # context, and leaves the window black. A software window does not use OpenGL
 os.environ["SDL_FRAMEBUFFER_ACCELERATION"] = "0"
