@@ -15,6 +15,7 @@ from scipy.spatial.transform import Rotation as R
 
 from lsy_drone_racing.envs import race_core
 from lsy_drone_racing.envs.multi_drone_race import MultiDroneRaceEnv
+from lsy_drone_racing.utils import load_config
 
 if TYPE_CHECKING:
     from jax import Array
@@ -22,8 +23,17 @@ if TYPE_CHECKING:
     from lsy_drone_racing.envs.race_core import EnvData
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
+START_POSITIONS = 16  # Of every track, so that races with fewer drones can drop the last ones
 RESPAWN_DISTANCE = 0.5  # m behind the crash, or before the gate for resets to the last gate
 NO_LIMIT = 2**31 - 1  # Steps of races without time limit, the most that the env can count
+
+
+def load_track(name: str) -> ConfigDict:
+    """Load a track from `TRACKS_DIR` by its file name without suffix, e.g., "figure8"."""
+    track = load_config(TRACKS_DIR / f"{name}.toml")
+    n = len(track.drones)
+    assert n == START_POSITIONS, f"Track {name} has {n} start positions, not {START_POSITIONS}"
+    return track
 
 
 class GameEnv(MultiDroneRaceEnv):

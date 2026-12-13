@@ -31,7 +31,7 @@ import pygame
 from OpenGL import GL  # After mujoco, which picks the OpenGL platform
 
 from lsy_drone_racing.game.bots import DIFFICULTIES, Bot
-from lsy_drone_racing.game.env import TRACKS_DIR, GameEnv
+from lsy_drone_racing.game.env import START_POSITIONS, GameEnv, load_track
 from lsy_drone_racing.game.menu import (
     BACKGROUND,
     UNSELECTED,
@@ -59,16 +59,15 @@ from lsy_drone_racing.game.settings import (
 )
 from lsy_drone_racing.game.settings_menu import apply_video, settings_menu
 from lsy_drone_racing.game.view import RaceView
-from lsy_drone_racing.utils import load_config
 
 logger = logging.getLogger(__name__)
 
 MAIN_MENU = ["Single player", "Multiplayer", "Leaderboard", "Settings", "Quit"]
-TRACK = "figure8"
+TRACKS = ["figure8", "oval"]  # Names in TRACKS_DIR, in the order in which the menus list them
 LEADERBOARD_SIZE = 10
 MULTIPLAYER_MENU = ["Local", "LAN", "Online"]
 MAX_PLAYERS = 4  # Local players, each with their own view
-PLAYER_COLORS = {
+PLAYER_COLORS = {  # From Sasha Trubetskoy's list of 20 distinct colors
     "Red": (230, 25, 75),
     "Green": (60, 180, 75),
     "Blue": (0, 130, 200),
@@ -77,6 +76,14 @@ PLAYER_COLORS = {
     "Purple": (145, 30, 180),
     "Cyan": (70, 240, 240),
     "Magenta": (240, 50, 230),
+    "Lime": (210, 245, 60),
+    "Pink": (250, 190, 190),
+    "Teal": (0, 128, 128),
+    "Lavender": (230, 190, 255),
+    "Brown": (170, 110, 40),
+    "Beige": (255, 250, 200),
+    "Maroon": (128, 0, 0),
+    "Mint": (170, 255, 195),
 }
 DRONES = ["Crazyflie 2.1 Brushless"]  # The sim has one drone model for all drones
 
@@ -173,18 +180,19 @@ def local_multiplayer(menu_input: MenuInput, settings: Settings) -> bool:
         False if the window was closed, True otherwise.
     """
     max_players = min(MAX_PLAYERS, len(menu_input.gamepads) + 1)  # The keyboard is a device too
-    n_slots = len(load_config(TRACKS_DIR / f"{TRACK}.toml").drones)  # Start positions
     difficulties = list(DIFFICULTIES)
+    track_names = [load_track(track).name for track in TRACKS]
 
     def options(chosen: list[int]) -> list[tuple[str, list[str]]]:
-        n_bots = n_slots - (chosen[0] + 1)  # Bots take the start positions that players leave
+        n_bots = START_POSITIONS - (chosen[0] + 1)  # Bots take the start positions players leave
         return [
             ("Players", [str(n) for n in range(1, max_players + 1)]),
             ("Bots", [str(n) for n in range(n_bots + 1)]),
             ("Bot difficulty", difficulties),
+            ("Map", track_names),
         ]
 
-    chosen = [min(1, max_players - 1), 0, 0]
+    chosen = [min(1, max_players - 1), 0, 0, 0]
     while True:
         action, chosen = choice_screen(menu_input, settings, "Local multiplayer", options, chosen)
         if action != "forward":
@@ -195,19 +203,25 @@ def local_multiplayer(menu_input: MenuInput, settings: Settings) -> bool:
             return False
         speed = DIFFICULTIES[difficulties[chosen[2]]]
         if action == "forward" and not multiplayer_race(
-            menu_input, settings, players, chosen[1], speed
+            menu_input, settings, TRACKS[chosen[3]], players, chosen[1], speed
         ):
             return False
 
 
 def multiplayer_race(
-    menu_input: MenuInput, settings: Settings, players: list[Player], n_bots: int, speed: float
+    menu_input: MenuInput,
+    settings: Settings,
+    track: str,
+    players: list[Player],
+    n_bots: int,
+    speed: float,
 ) -> bool:
     """Race the players and bots against each other, again and again until they go back.
 
     Args:
         menu_input: The input of the devices.
         settings: The settings of the game.
+        track: The track, see TRACKS.
         players: The players.
         n_bots: The number of bots.
         speed: The speed factor of the bots, see DIFFICULTIES.
@@ -216,7 +230,7 @@ def multiplayer_race(
         False if the window was closed, True otherwise.
     """
     n_players = len(players)
-    env, view = load_race(settings, n_players + n_bots)
+    env, view = load_race(settings, track, n_players + n_bots)
     bots = [Bot(n_players + i, speed, env.sim.drone) for i in range(n_bots)]
     taken = [player.color for player in players]
     colors = taken + [c for c in PLAYER_COLORS.values() if c not in taken][:n_bots]
@@ -242,14 +256,13 @@ def multiplayer_race(
         env.close()
 
 
-def load_race(settings: Settings, n_drones: int) -> tuple[GameEnv, RaceView]:
-    """Show a loading screen while the race of the track compiles, and return it and its view."""
+def load_race(settings: Settings, track: str, n_drones: int) -> tuple[GameEnv, RaceView]:
+    """Show a loading screen while the race of a track compiles, and return it and its view."""
     screen = pygame.display.get_surface()
     screen.fill(BACKGROUND)
     draw_title(screen, "Loading")
     pygame.display.flip()
-    track = load_config(TRACKS_DIR / f"{TRACK}.toml")
-    env = GameEnv(track, n_drones, settings.control_freq, settings.sim_freq)
+    env = GameEnv(load_track(track), n_drones, settings.control_freq, settings.sim_freq)
     # Compile all functions of the race now, so it does not stall later
     env.reset()
     env.step(np.zeros((n_drones, 4), dtype=np.float32))
@@ -363,46 +376,61 @@ def setup_players(
 
 
 def leaderboard(menu_input: MenuInput, settings: Settings) -> bool:
-    """Show the best time of each player on the track, with the player highlighted.
+    """Show the best time of each player on a track, with the player highlighted.
+
+    Left and right change the track.
 
     Returns:
         False if the window was closed, True otherwise.
     """
-    track = load_config(TRACKS_DIR / f"{TRACK}.toml")
-    times = best_times(data_dir() / "leaderboard.json", TRACK)[:LEADERBOARD_SIZE]
-    lines = [f"{i + 1}.   {name}   {format_time(t)}" for i, (name, t) in enumerate(times)]
-    players = [name for name, _ in times]
-    highlight = players.index(settings.player_name) if settings.player_name in players else None
+    track_names = [load_track(track).name for track in TRACKS]
+    board_path = data_dir() / "leaderboard.json"
+    boards = [best_times(board_path, track)[:LEADERBOARD_SIZE] for track in TRACKS]
+    shown = 0  # Index of the track in TRACKS
     clock = pygame.time.Clock()
     while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return False
-            if menu_input.action(event) == "back":
+            action = menu_input.action(event)
+            if action == "back":
                 return True
+            if action in ("left", "right"):
+                shown = (shown + (1 if action == "right" else -1)) % len(TRACKS)
+        times = boards[shown]
+        lines = [f"{i + 1}.   {name}   {format_time(t)}" for i, (name, t) in enumerate(times)]
+        players = [name for name, _ in times]
+        highlight = players.index(settings.player_name) if settings.player_name in players else None
         screen = pygame.display.get_surface()
         screen.fill(BACKGROUND)
         draw_title(screen, "Leaderboard")
-        draw_subtitle(screen, track.name)
+        draw_subtitle(screen, f"< {track_names[shown]} >")
         draw_lines(screen, lines or ["No times yet"], highlight)
-        draw_hints(screen, [("back", "Back")], menu_input.device)
+        draw_hints(screen, [("change", "Map"), ("back", "Back")], menu_input.device)
         pygame.display.flip()
         clock.tick(settings.framerate)
 
 
 def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
-    """Let the player race the track alone against the clock until they go back to the menu.
+    """Let the player choose a track and race it alone against the clock until they go back.
 
     Returns:
         False if the window was closed, True otherwise.
     """
-    env, view = load_race(settings, 1)
+    track_names = [load_track(track).name for track in TRACKS]
+    action, chosen = choice_screen(
+        menu_input, settings, "Time trial", lambda _: [("Map", track_names)], [0]
+    )
+    if action != "forward":
+        return action == "back"
+    track = TRACKS[chosen[0]]
+    env, view = load_race(settings, track, 1)
     gamepad = menu_input.gamepad  # Players fly with the first gamepad and the keyboard
     gamepad_id = None if gamepad is None else gamepad.as_joystick().get_instance_id()
     player = Player(settings.player_name, (255, 255, 255), gamepad_id, True, settings.camera_tilt)
     try:
         hints = [("select", "Select"), ("forward", "OK")]
-        best_path = ghost_path(data_dir(), TRACK, settings.player_name)
+        best_path = ghost_path(data_dir(), track, settings.player_name)
         while True:
             best = load_run(best_path)
             result = race(menu_input, settings, env, view, [player], ghost=best)
@@ -410,8 +438,8 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
                 return result.status == "quit"
             run = result.runs[0]
             board_path = data_dir() / "leaderboard.json"
-            add_finish(board_path, TRACK, settings.player_name, run.time)
-            players = [name for name, _ in best_times(board_path, TRACK)]
+            add_finish(board_path, track, settings.player_name, run.time)
+            players = [name for name, _ in best_times(board_path, track)]
             rank = f"Rank {players.index(settings.player_name) + 1} of {len(players)}"
             if best is None or run.time < best.time:
                 save_run(run, best_path)
