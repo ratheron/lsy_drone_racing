@@ -73,3 +73,43 @@ If your code fails the automated tests, it is likely to encounter the same issue
 For full details, refer to the [documentation](https://learnsyslab.github.io/lsy_drone_racing/).
 
 ---
+
+## Drone Racing Game
+
+The `game` branch turns the race env into a game for one or more players with gamepads or the keyboard. Run it with `pixi run -e gamepad python scripts/game.py`. So far, it has a main menu, settings, a time trial with ghosts and a leaderboard, and local split-screen races against each other and bots.
+
+### Roadmap
+
+Items marked *(old)* exist in the old branch `split-screen-race`, mostly in `scripts/split_screen.py`, and can be ported from there.
+
+**Races**
+- Race cups: a series of races on different tracks and in different themes, with points by place
+- More tracks
+- Items like in Mario Kart *(old)*: item boxes between the gates with mushrooms (single and triple), green, red and blue shells that fly through the gates, squid ink, lightning, and rockets that fly the drone on autopilot. Players further back get stronger items, and the strongest have cooldowns
+- A time limit for races *(old)*
+
+**Look**
+- Map themes *(old)*: dark, night with drone lamps and RGB LEDs, snow, desert, water, fog, and sky without a floor, with painted skies of clouds, stars, moon and suns. Also light studio looks
+- Particles, which the particles setting turns down or off: crash explosions with a fireball and debris *(old)*, a fading 2s trail behind each drone in its color *(old)*, and effects for gates and items
+- Gold, silver and bronze for the first three places *(old)*
+
+**Sound**
+- Engine sounds from each drone's thrust *(old)*, item sounds *(old)*, music, and effects for the countdown, gates and finish, at the volumes of the audio settings
+
+**After the race**
+- Finished players watch from above the track, with markers on the drones that are still racing *(old)*
+- A leaderboard of multiplayer races with the fastest players and the most wins *(old)*
+
+**Players and bots**
+- RL bots of different levels
+- Rate (acro) and state control besides attitude control *(old)*
+- Up to 8 local players, names for all players *(old)*, and a choice of drone models
+- Claude as the pilot of the bots, who sets their speed and talks during the race *(old)*
+- LAN and online multiplayer
+
+**Technical**
+- Smooth races with 8 players and 8 bots, on tracks with 16 start positions. To test: pipelined rendering, in which the GPU draws the views while the CPU runs the next physics steps, one readback for all views, and 3D views at a lower resolution than the window. Together, they gave 50 fps with 6 players *(old)*
+- Gamepads that keep working while the window has no focus, e.g., behind a terminal *(old)*
+- Move the env changes marked "To be moved upstream" to upstream
+- Move the multiplayer screens from the game script into their own module
+- Test with real gamepads, on Windows, the standalone builds, and frame times on laptops
