@@ -438,6 +438,7 @@ def draw_hints(screen: pygame.Surface, hints: list[tuple[str, str]], device: str
             x += surface.get_width() + gap
 
 
+@functools.cache  # Races draw the hints of every view in each frame of the countdown
 def _hint(action: str, label: str, device: str, size: int) -> pygame.Surface:
     """Draw the keys or buttons of an action followed by what it does."""
     glyphs = {
