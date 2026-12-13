@@ -10,6 +10,7 @@ from lsy_drone_racing.game.menu import menu_screen, options_screen
 from lsy_drone_racing.game.settings import (
     CAMERA_TILTS,
     CONTROL_FREQS,
+    CONTROL_MODES,
     FRAMERATES,
     PARTICLES,
     SIM_FREQS,
@@ -58,6 +59,7 @@ def gameplay_settings(menu_input: MenuInput, settings: Settings) -> bool:
         ("Control frequency", control_freqs, CONTROL_FREQS.index(settings.control_freq)),
         ("Sim frequency", sim_freqs, SIM_FREQS.index(settings.sim_freq)),
         ("Camera tilt", list(CAMERA_TILTS), list(CAMERA_TILTS).index(settings.camera_tilt)),
+        ("Control mode", CONTROL_MODES, CONTROL_MODES.index(settings.control_mode)),
     ]
 
     def apply(chosen: list[int | str]):
@@ -65,6 +67,7 @@ def gameplay_settings(menu_input: MenuInput, settings: Settings) -> bool:
         settings.control_freq = CONTROL_FREQS[chosen[1]]
         settings.sim_freq = SIM_FREQS[chosen[2]]
         settings.camera_tilt = list(CAMERA_TILTS)[chosen[3]]
+        settings.control_mode = CONTROL_MODES[chosen[4]]
 
     return options_screen(menu_input, settings, "Gameplay", options, apply)
 

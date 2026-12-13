@@ -46,6 +46,8 @@ SPLIT_TIME = 2.0  # s that the time difference to the ghost stays on screen afte
 AHEAD, BEHIND, ORANGE = (90, 220, 90), (255, 90, 90), (255, 140, 0)
 CONTROL_HINTS = [("thrust", "Thrust"), ("yaw", "Yaw"), ("tilt", "Roll and pitch")]
 CONTROL_HINTS += [("reset", "Hold to reset"), ("camera", "Camera"), ("quit", "Quit")]
+# In state mode, the sticks move the drone instead of setting its thrust and tilt
+STATE_HINTS = [("thrust", "Up and down"), ("yaw", "Yaw"), ("tilt", "Move"), *CONTROL_HINTS[3:]]
 
 
 @dataclasses.dataclass
@@ -57,6 +59,7 @@ class Player:
     gamepad: int | None  # Instance id of the player's gamepad
     keyboard: bool  # Whether the player flies with the keyboard
     camera_tilt: str  # See CAMERA_TILTS
+    control_mode: str  # See CONTROL_MODES
 
     def uses(self, device: int | str) -> bool:
         """Return whether the player flies with a device, "keyboard" or a gamepad instance id."""
@@ -103,7 +106,16 @@ def race(
     hover_thrust = params["mass"] * 9.81
     thrust_max = params["thrust_max"] * 4
     pilots = [
-        Pilot(i, menu_input.gamepads, player.gamepad, player.keyboard, hover_thrust, thrust_max)
+        Pilot(
+            i,
+            menu_input.gamepads,
+            player.gamepad,
+            player.keyboard,
+            player.control_mode,
+            hover_thrust,
+            thrust_max,
+            env.sim.drone,
+        )
         for i, player in enumerate(players)
     ]
     view.tilt_cameras([CAMERA_TILTS[player.camera_tilt] * TILT for player in players])
@@ -149,9 +161,8 @@ def race(
                 n_passed = np.asarray(obs["n_gates_passed"])[:n_players]
                 obs = _numpy(env.step(actions)[0])
                 step += 1
-                for bot in bots:
-                    if env.respawned[bot.rank]:
-                        controls[bot.rank].reset()  # The bot plans from where it respawned
+                for rank in np.flatnonzero(env.respawned):
+                    controls[rank].reset()  # Pilots and bots start over where they respawned
                 if step >= start_step:
                     race_time = (step - start_step) / freq
                     for i in record.add(race_time, obs, n_passed):
@@ -223,7 +234,8 @@ def race(
                         device = menu_input.device  # The device used last
                     else:
                         device = "keyboard" if player.keyboard else "gamepad"
-                    draw_hints(panel, CONTROL_HINTS, device)
+                    hints = STATE_HINTS if player.control_mode == "State" else CONTROL_HINTS
+                    draw_hints(panel, hints, device)
                 elif race_time < GO_TIME:
                     _label(panel, big, "GO!", AHEAD, center=center)
                 if reset_steps[i] is not None and math.isfinite(reset_steps[i]):

@@ -51,6 +51,7 @@ from lsy_drone_racing.game.race import Player, format_time, ordinal, race, split
 from lsy_drone_racing.game.records import add_finish, best_times, ghost_path, load_run, save_run
 from lsy_drone_racing.game.settings import (
     CAMERA_TILTS,
+    CONTROL_MODES,
     Settings,
     data_dir,
     load_settings,
@@ -260,11 +261,12 @@ def load_race(settings: Settings, n_drones: int) -> tuple[GameEnv, RaceView]:
 def setup_players(
     menu_input: MenuInput, settings: Settings, n_players: int
 ) -> tuple[str | None, list[Player]]:
-    """Let each player join with their gamepad or the keyboard, and pick a color and camera tilt.
+    """Let each player join with their gamepad or the keyboard, and pick their color and settings.
 
-    The screen splits into a view per player. A or Enter joins, up and down select color or camera
-    tilt, left and right change it, A or Enter gets ready, and B or Backspace undoes. The race
-    starts once all players are ready. A device that has not joined goes back with B or Backspace.
+    The screen splits into a view per player. A or Enter joins, up and down select color, camera
+    tilt or control mode, left and right change it, A or Enter gets ready, and B or Backspace
+    undoes. The race starts once all players are ready. A device that has not joined goes back with
+    B or Backspace.
 
     Returns:
         "forward" and the players once all are ready, "back" if a player went back, or None if the
@@ -274,7 +276,8 @@ def setup_players(
     colors = [0] * n_players  # Index in PLAYER_COLORS
     tilt_names = list(CAMERA_TILTS)
     tilts = [tilt_names.index(settings.camera_tilt)] * n_players  # Index in CAMERA_TILTS
-    selected = [0] * n_players  # 0 if the player changes the color, 1 for the camera tilt
+    modes = [CONTROL_MODES.index(settings.control_mode)] * n_players  # Index in CONTROL_MODES
+    selected = [0] * n_players  # The row the player changes: color, camera tilt or control mode
     ready = [False] * n_players
     names = [settings.player_name] + [f"Player {i + 1}" for i in range(1, n_players)]
     color_names = list(PLAYER_COLORS)
@@ -301,9 +304,11 @@ def setup_players(
             i = devices.index(device)
             step = 1 if action == "right" else -1
             if action in ("up", "down") and not ready[i]:
-                selected[i] = 1 - selected[i]
+                selected[i] = (selected[i] + (1 if action == "down" else -1)) % 3
             elif action in ("left", "right") and not ready[i] and selected[i] == 1:
                 tilts[i] = min(max(tilts[i] + step, 0), len(tilt_names) - 1)
+            elif action in ("left", "right") and not ready[i] and selected[i] == 2:
+                modes[i] = min(max(modes[i] + step, 0), len(CONTROL_MODES) - 1)
             elif action in ("left", "right") and not ready[i]:
                 taken = {colors[j] for j in range(n_players) if devices[j] is not None and j != i}
                 colors[i] = (colors[i] + step) % len(color_names)
@@ -323,6 +328,7 @@ def setup_players(
                     None if devices[i] == "keyboard" else devices[i],
                     devices[i] == "keyboard",
                     tilt_names[tilts[i]],
+                    CONTROL_MODES[modes[i]],
                 )
                 for i in range(n_players)
             ]
@@ -348,6 +354,7 @@ def setup_players(
                 rows = [
                     ("Color", color_names[colors[i]]),
                     ("Camera tilt", tilt_names[tilts[i]]),
+                    ("Control mode", CONTROL_MODES[modes[i]]),
                     ("Drone", DRONES[0]),
                 ]
                 rows[selected[i]] = (rows[selected[i]][0], f"< {rows[selected[i]][1]} >")
@@ -399,7 +406,14 @@ def time_trial(menu_input: MenuInput, settings: Settings) -> bool:
     env, view = load_race(settings, 1)
     gamepad = menu_input.gamepad  # Players fly with the first gamepad and the keyboard
     gamepad_id = None if gamepad is None else gamepad.as_joystick().get_instance_id()
-    player = Player(settings.player_name, (255, 255, 255), gamepad_id, True, settings.camera_tilt)
+    player = Player(
+        settings.player_name,
+        (255, 255, 255),
+        gamepad_id,
+        True,
+        settings.camera_tilt,
+        settings.control_mode,
+    )
     try:
         hints = [("select", "Select"), ("forward", "OK")]
         best_path = ghost_path(data_dir(), TRACK, settings.player_name)
