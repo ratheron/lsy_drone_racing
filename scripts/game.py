@@ -67,7 +67,7 @@ MAIN_MENU = ["Single player", "Multiplayer", "Leaderboard", "Settings", "Quit"]
 TRACK = "figure8"
 LEADERBOARD_SIZE = 10
 MULTIPLAYER_MENU = ["Local", "LAN", "Online"]
-MAX_PLAYERS = 4  # Local players, each with their own view
+MAX_PLAYERS = 8  # Local players, each with their own view and one of the player colors
 PLAYER_COLORS = {
     "Red": (230, 25, 75),
     "Green": (60, 180, 75),

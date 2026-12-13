@@ -196,7 +196,8 @@ def race(
                 image = view.render(panel.get_size(), drone, chased, next_gate, after_gate, pose)
                 panel.blit(pygame.image.frombuffer(image, panel.get_size(), "RGB"), (0, 0))
                 width, height = panel.get_size()
-                small, big = font(height // 16), font(height // 3)
+                # With 5 or more players, the views keep the text size of half-screen views
+                small, big = font(max(height, screen.get_height() // 2) // 16), font(height // 3)
                 place = f"{ordinal(places[i])}   " if n_drones > 1 else ""
                 if finished:
                     finish = format_time(env.finish_times[i] - COUNTDOWN)
