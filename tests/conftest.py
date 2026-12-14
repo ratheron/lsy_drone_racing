@@ -15,3 +15,10 @@ skip_if_headless = pytest.mark.skipif(
     os.environ.get("DISPLAY") is None,
     reason="DISPLAY is not set, skipping test in headless environment",
 )
+
+
+@pytest.fixture(autouse=True, scope="module")
+def clear_jax_caches():
+    """Free the functions that JAX compiled for a test file. All files together need over 20 GB."""
+    yield
+    jax.clear_caches()
